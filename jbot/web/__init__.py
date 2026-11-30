@@ -201,30 +201,17 @@ def api_settings_get():
     return jsonify(config.get_ui_values())
 
 
-VPN_LOGIN_KEYS = ("vpn_user", "vpn_password")
-
-
 @app.route("/api/settings", methods=["POST"])
 def api_settings_post():
     data = request.get_json(silent=True) or {}
     errors = {}
-    updates = {}
     for key, value in data.items():
-        if key == "secrets_set":
-            continue
-        if not config.is_ui_key(key):
-            errors[key] = "not a web UI setting"
-        elif key in VPN_LOGIN_KEYS:
-            errors[key] = "set the VPN login in the VPN section"
-        elif config.is_secret(key) and value is None:
-            continue  # secret left unchanged
-        else:
-            updates[key] = value
-    if not errors:
         try:
-            config.patch_config(updates)
-        except (KeyError, ValueError, TypeError) as exc:
-            errors["_"] = str(exc)
+            config.set_config(key, value)
+        except KeyError:
+            errors[key] = "unknown key"
+        except Exception as exc:
+            errors[key] = str(exc)
     if errors:
         return jsonify({"ok": False, "errors": errors}), 400
     log("Settings updated via WebUI", PREFIX)
@@ -278,19 +265,13 @@ def api_vpn():
         gluetun_is_configured, gluetun_get_settings, gluetun_get_status,
         gluetun_get_connection, gluetun_get_locations,
     )
-    from core.vpn_switch import credentials_configured
     selected = {"country": config.get_config("vpn_country"), "city": config.get_config("vpn_city")}
-    login = {
-        "user": config.get_config("vpn_user"),
-        "password_set": bool(config.get_config("vpn_password")),
-        "configured": credentials_configured(),
-    }
     if not gluetun_is_configured():
-        return jsonify({"configured": False, "selected": selected, "login": login})
+        return jsonify({"configured": False, "selected": selected})
 
     settings = gluetun_get_settings()
     if settings is None:
-        return jsonify({"configured": True, "reachable": False, "selected": selected, "login": login})
+        return jsonify({"configured": True, "reachable": False, "selected": selected})
 
     provider = (settings.get("provider") or {}).get("name") or ""
     selection = (settings.get("provider") or {}).get("server_selection") or {}
@@ -302,52 +283,16 @@ def api_vpn():
         "provider":   provider,
         "current":    {"countries": selection.get("countries") or [], "cities": selection.get("cities") or []},
         "selected":   selected,
-        "login":      login,
         "locations":  gluetun_get_locations(provider, settings.get("type") or ""),
     })
-
-
-@app.route("/api/vpn/login", methods=["POST"])
-def api_vpn_login():
-    """Save the VPN login and connect with it."""
-    from core.gluetun import gluetun_is_configured
-    from core.gluetun import switch_lock as gluetun_switch_lock
-    from core.vpn_switch import apply_credentials
-    if not gluetun_is_configured():
-        return jsonify({"ok": False, "error": "GLUETUN_API_KEY is not set"}), 400
-
-    data = request.get_json(silent=True) or {}
-    user = (data.get("user") or "").strip()
-    password = data.get("password")  # None = keep the saved one
-    if not user:
-        return jsonify({"ok": False, "error": "Username is required"}), 400
-    if password is None and not config.get_config("vpn_password"):
-        return jsonify({"ok": False, "error": "Password is required"}), 400
-
-    if not gluetun_switch_lock.acquire(blocking=False):
-        return jsonify({"ok": False, "error": "A VPN change is already in progress"}), 409
-    try:
-        updates = {"vpn_user": user}
-        if password is not None:
-            updates["vpn_password"] = password
-        config.patch_config(updates)
-        log("VPN login updated via WebUI", PREFIX)
-        result = apply_credentials()
-    finally:
-        gluetun_switch_lock.release()
-    status = result.pop("status")
-    return jsonify(result), status
 
 
 @app.route("/api/vpn", methods=["POST"])
 def api_vpn_set():
     from core.gluetun import gluetun_is_configured, gluetun_get_settings, gluetun_get_locations
     from core.gluetun import switch_lock as gluetun_switch_lock
-    from core.vpn_switch import credentials_configured
     if not gluetun_is_configured():
         return jsonify({"ok": False, "error": "GLUETUN_API_KEY is not set"}), 400
-    if not credentials_configured():
-        return jsonify({"ok": False, "error": "Enter the VPN login first"}), 400
 
     data = request.get_json(silent=True) or {}
     country = (data.get("country") or "").strip()

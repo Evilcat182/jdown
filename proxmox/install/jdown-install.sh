@@ -44,6 +44,20 @@ setup_deb_based() {
   $STD git clone --branch "$JDOWN_BRANCH" "$JDOWN_REPO" "$APP_DIR"
   msg_ok "Cloned jdown to ${APP_DIR}"
 
+  vpn_user="${var_vpn_user:-}"
+  vpn_pass="${var_vpn_pass:-}"
+  while [[ -z "$vpn_user" ]]; do
+    read -r -p "${TAB3}NordVPN service username (Dashboard → Manual setup → Service credentials): " vpn_user || { msg_error "No VPN username given"; exit 1; }
+  done
+  while [[ -z "$vpn_pass" ]]; do
+    read -r -s -p "${TAB3}NordVPN service password: " vpn_pass || { msg_error "No VPN password given"; exit 1; }
+    echo
+  done
+  if [[ "$vpn_user$vpn_pass" == *"'"* ]]; then
+    msg_error "VPN credentials must not contain a single quote (')"
+    exit 1
+  fi
+
   msg_info "Configuring jdown"
   for d in downloads movies series; do
     mkdir -p "$DATA_DIR/$d"
@@ -52,10 +66,13 @@ setup_deb_based() {
   done
   cp "$APP_DIR/.env.example" "$APP_DIR/.env"
   chmod 600 "$APP_DIR/.env"
+  set_env OPENVPN_USER "$vpn_user"
+  set_env OPENVPN_PASSWORD "$vpn_pass"
   set_env GLUETUN_API_KEY "$(openssl rand -hex 16)"
   set_env DOWNLOADS_PATH "$DATA_DIR/downloads"
   set_env MOVIE_DESTINATION "$DATA_DIR/movies"
   set_env SERIES_DESTINATION "$DATA_DIR/series"
+  unset vpn_pass
   msg_ok "Configured jdown"
 
   msg_info "Pulling images and building jbot (Patience)"
@@ -66,7 +83,17 @@ setup_deb_based() {
 
   msg_info "Starting jdown"
   $STD docker compose up -d
-  msg_ok "Started jdown"
+  state=""
+  for _ in $(seq 1 60); do
+    state="$(docker inspect -f '{{.State.Health.Status}}' gluetun 2>/dev/null || echo unknown)"
+    [[ "$state" == "healthy" ]] && break
+    sleep 3
+  done
+  if [[ "$state" == "healthy" ]]; then
+    msg_ok "Started jdown, VPN connected"
+  else
+    msg_warn "Started jdown, but the VPN is not up yet (gluetun: ${state:-unknown}). Check: docker logs gluetun"
+  fi
 }
 
 run_os_setup

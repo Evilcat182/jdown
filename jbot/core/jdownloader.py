@@ -195,25 +195,9 @@ def jdown_archivepassword_add(password: str) -> bool:
             timeout=config.get_config("request_timeout_seconds")
         )
     except requests.RequestException as exc:
-        log(f"Could not add archive password: {exc}", PREFIX, "error")
+        log(f"Could not add archivepassword '{password}': {exc}", PREFIX, "error")
         return False
     return res.status_code == 200
-
-
-def jdown_apply_extraction_passwords() -> bool:
-    """Add the archive passwords from the settings to JDownloader. JDownloader
-    keeps passwords it already has, removed ones stay in its list."""
-    ok = True
-    for pwd in (config.get_config("extraction_passwords") or "").split(","):
-        pwd = pwd.strip()
-        if not pwd:
-            continue
-        if jdown_archivepassword_add(pwd):
-            log(f"Added archive password ({len(pwd)} characters)", PREFIX)
-        else:
-            log(f"Failed to add an archive password ({len(pwd)} characters)", PREFIX, "error")
-            ok = False
-    return ok
 
 
 def jdown_premium_account_is_set(hoster: str, username: str) -> bool:
@@ -269,7 +253,7 @@ def jdown_premium_account_set(hoster: str, username: str, password: str) -> bool
 def jdown_ensure_premium_account() -> bool:
     log("Ensuring premium account is configured", PREFIX, "debug")
     if not config.get_config("premium_account_hoster") or not config.get_config("premium_account_username") or not config.get_config("premium_account_password"):
-        log("No premium account set, skipping", PREFIX, "debug")
+        log("PREMIUM_ACCOUNT env vars not set, skipping", PREFIX, "debug")
         return True
 
     if jdown_premium_account_is_set(config.get_config("premium_account_hoster"), config.get_config("premium_account_username")):

@@ -9,17 +9,8 @@ COLOR_RED    = "\033[31m"
 COLOR_YELLOW = "\033[33m"
 COLOR_GREEN  = "\033[32m"
 
-# Seeded from the env until config.py has loaded the saved setting
-_debug = os.getenv("DEBUG", "").lower().strip() in ("1", "true", "yes")
-
-
-def set_debug(enabled: bool):
-    global _debug
-    _debug = enabled
-
-
 def _is_debug() -> bool:
-    return _debug
+    return os.getenv("DEBUG", "").lower().strip() in ("1", "true", "yes")
 
 _log_lock = threading.Lock()
 _log_counter = 0

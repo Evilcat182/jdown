@@ -12,14 +12,8 @@ if result.returncode != 0:
 
 # Import after startup so JDownloader is ready
 import config
-from core import jdown_apply_extraction_passwords, jdown_ensure_premium_account
 from watchers import dialogs, downloads, linkgrabber, vpn
 from web import app
-
-# Settings that JDownloader keeps itself are applied right when they change in the UI
-config.on_change({"extraction_passwords"}, lambda _: jdown_apply_extraction_passwords())
-config.on_change({"premium_account_hoster", "premium_account_username", "premium_account_password"},
-                 lambda _: jdown_ensure_premium_account())
 
 log("Starting watchers...")
 threading.Thread(

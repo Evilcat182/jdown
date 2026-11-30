@@ -15,13 +15,13 @@ On a Proxmox VE 8/9 host you can create a ready-to-use LXC with the same install
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Evilcat182/jdown/proxmox_lxc/proxmox/ct/jdown.sh)"
 ```
 
-It creates an unprivileged Debian 13 LXC (4 cores, 4096 MiB RAM, 20 GB disk, TUN/TAP enabled for gluetun), installs Docker, clones this repo to `/opt/jdown`, writes `.env` (with a generated `GLUETUN_API_KEY`) and starts the stack. It asks for nothing app-specific. Afterwards open `http://CT-IP:8080/settings` and enter your NordVPN service credentials in the VPN section. The web UIs are at `CT-IP:5800` / `5801` / `8080`, as described below.
+It creates an unprivileged Debian 13 LXC (4 cores, 4096 MiB RAM, 20 GB disk, TUN/TAP enabled for gluetun), installs Docker, clones this repo to `/opt/jdown`, asks for your NordVPN service credentials, writes `.env` (with a generated `GLUETUN_API_KEY`) and starts the stack. The web UIs are then at `CT-IP:5800` / `5801` / `8080`, as described below.
 
 The scripts live in [`proxmox/ct/jdown.sh`](proxmox/ct/jdown.sh) (runs on the host) and [`proxmox/install/jdown-install.sh`](proxmox/install/jdown-install.sh) (runs inside the container), laid out like the helper-scripts repo.
 
 **After the install**
 
-- VPN login, Plex, premium account, archive passwords: jbot's settings page, see [Where settings live](#where-settings-live).
+- Optional settings (Plex, premium account, extraction passwords, ...): edit `/opt/jdown/.env` in the container, then `cd /opt/jdown && docker compose up -d`.
 - Update: run `update` in the container (OS packages, git pull, pull images, rebuild jbot, recreate the stack).
 
 **Host directories (bind mounts).** Downloads and organized media go to `/data/downloads`, `/data/movies` and `/data/series` in the container. To keep them on host storage (e.g. for Plex), add bind mounts on the host and restart the container:
@@ -37,22 +37,9 @@ All containers in the stack write as uid 1000, which is uid **101000** on the ho
 chown -R 101000:101000 /tank/media/movies /tank/media/series
 ```
 
-**Without prompts.** The engine's usual variables work (`var_hostname`, `var_cpu`, `var_ram`, `var_disk`, `var_net`, `var_gateway`, `var_brg`, `var_container_storage`, ...). On top of that, `JDOWN_BRANCH` picks the branch to install (default `proxmox_lxc`).
+**Without prompts.** The engine's usual variables work (`var_ctid`, `var_cpu`, `var_ram`, `var_disk`, `var_net`, `var_brg`, ...). On top of that, `var_vpn_user` / `var_vpn_pass` skip the VPN prompt and `JDOWN_BRANCH` picks the branch to install (default `proxmox_lxc`).
 
 **Troubleshooting.** If Docker containers fail to start inside the LXC with a `permission denied` error from runc/sysctl, update the Proxmox host (`apt update && apt full-upgrade`). That's an AppArmor/LXC incompatibility fixed in newer `pve-container`/`lxc-pve` packages.
-
-## Where settings live
-
-Every setting has exactly one home:
-
-| Kind | Where | What |
-|---|---|---|
-| **Deployment** — how the containers are built, set once | `.env` | folder paths, `GLUETUN_API_KEY`, `FF_OPEN_URL`, `DEBUG` of the Firefox/JDownloader containers |
-| **App settings** — what you change while using it | jbot web UI (`http://HOST-IP:8080/settings`), stored in `/config/jbot.json` | VPN login and server, Plex, premium account, archive passwords, automation toggles, naming templates, jbot debug logging |
-
-App settings apply right away, no container restart. Passwords and tokens are never sent back to the browser: the UI only shows whether one is saved, and you can replace or remove it.
-
-**Upgrading from an older `.env`:** nothing to do. jbot keeps the values it had stored before, and a VPN login still set as `OPENVPN_USER`/`OPENVPN_PASSWORD` is taken over from gluetun on the next start. After that you can delete those lines (and `PLEX_*`, `PREMIUM_*`, `EXTRACTION_PASSWORDS`) from `.env`, they are no longer read.
 
 ## 1. Create .env
 
@@ -68,6 +55,8 @@ cp .env.example .env
 
 | Variable | Description |
 |---|---|
+| `OPENVPN_USER` | NordVPN OpenVPN username |
+| `OPENVPN_PASSWORD` | NordVPN OpenVPN password |
 | `GLUETUN_API_KEY` | API key for gluetun's control server, see [The gluetun API key](#the-gluetun-api-key) |
 | `DOWNLOADS_PATH` | Host path where JDownloader saves files |
 | `MOVIE_DESTINATION` | Host path where organized movies are placed |
@@ -98,8 +87,20 @@ docker compose down && docker compose up -d
 
 | Variable | Description |
 |---|---|
+| `WEB_AUTHENTICATION_USERNAME` | JDownloader web UI username (default: `admin`) |
+| `WEB_AUTHENTICATION_PASSWORD` | JDownloader web UI password |
+| `PREMIUM_ACCOUNT_HOSTER` | Hoster domain, e.g. `rapidgator.net` |
+| `PREMIUM_ACCOUNT_USERNAME` | Premium account username |
+| `PREMIUM_ACCOUNT_PASSWORD` | Premium account password |
+| `EXTRACTION_PASSWORDS` | Comma-separated list of archive passwords |
+| `PLEX_API_ROOT` | Plex server URL, e.g. `http://plex:32400` |
+| `PLEX_TOKEN` | Plex authentication token |
+| `PLEX_MOVIE_LIB_NAME` | Plex movie library name to scan |
+| `PLEX_SHOW_LIB_NAME` | Plex TV show library name to scan |
 | `FF_OPEN_URL` | URL(s) Firefox opens on start; separate multiple with `\|` |
-| `DEBUG` | Set to `1` for debug output of the Firefox and JDownloader containers (default: `0`). jbot's own debug logging is a switch in its settings. |
+| `DEBUG` | Set to `1` to enable verbose debug logging (default: `0`) |
+| `PROXY_USER` | Username for the HTTP proxy (port 8888) |
+| `PROXY_PASSWORD` | Password for the HTTP proxy (port 8888) |
 
 ## 2. Start the stack
 
@@ -108,8 +109,6 @@ Start all services:
 ```bash
 docker compose up -d
 ```
-
-Then open `http://HOST-IP:8080/settings` and enter your NordVPN service credentials (NordVPN dashboard → Manual setup → Service credentials) in the VPN section. Until then gluetun keeps the VPN stopped, and nothing goes out unprotected: gluetun's firewall blocks all traffic outside the tunnel.
 
 Stop everything:
 
@@ -174,9 +173,7 @@ Scans the output folder for finished (or unlinked) media folders. Folders still 
 
 ### Settings / VPN
 
-**Login.** Enter the NordVPN service username and password and click *Save login & connect*. jbot saves them, hands them to gluetun through its control server and waits for the tunnel. gluetun itself starts with a placeholder login (see `docker-compose.yml`), so jbot applies the saved login again whenever gluetun restarts. Without a saved login jbot keeps the VPN stopped.
-
-**Server.** Shows the VPN status and public IP, and lets you switch the VPN country (and optionally city) at runtime. Gluetun reconnects in place, so JDownloader and Firefox keep running; active downloads resume automatically.
+Shows the VPN status and public IP, and lets you switch the VPN country (and optionally city) at runtime. Gluetun reconnects in place, so JDownloader and Firefox keep running; active downloads resume automatically.
 
 The choice is saved in jbot's config and re-applied whenever gluetun runs with something else, e.g. after a container restart with the `SERVER_COUNTRIES` default from `docker-compose.yml`. The country/city list comes from gluetun's server list, which is refreshed every 24h (`UPDATER_PERIOD`) and kept in the `jdown_config_gluetun` volume.
 
@@ -196,12 +193,6 @@ sudo podman restart gluetun && sudo podman restart jdownloader firefox jbot
 ```
 
 `AUTH_FAILED` in the gluetun log right after many switches in a row means NordVPN is temporarily throttling logins for your account. Wait about 15 minutes without switching, and it works again.
-
-### Settings / Plex, JDownloader, Advanced
-
-- **Plex**: server address, token and library names for the scan after organizing.
-- **JDownloader**: archive passwords (added to JDownloader on save and on every start; removing one here does not remove it from JDownloader) and a premium account (added if JDownloader has no account for that user yet).
-- **Advanced**: jbot's debug logging.
 
 ## 6. Browsing through VPN
 

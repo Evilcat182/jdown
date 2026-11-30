@@ -3,11 +3,10 @@ import config
 from core import (
     log, gluetun_is_configured, gluetun_get_server_selection,
     gluetun_get_status, gluetun_get_connection, gluetun_restart_vpn, gluetun_wait_connected,
-    gluetun_get_credentials, gluetun_set_credentials, gluetun_set_status,
     jdown_downloads_start, jdown_downloads_suspend, jdown_downloads_resume,
 )
-from core.gluetun import switch_lock, CONNECT_TIMEOUT, CONNECT_ATTEMPTS, PLACEHOLDER_LOGIN
-from core.vpn_switch import switch_server, remember_downloads, credentials_configured
+from core.gluetun import switch_lock, CONNECT_TIMEOUT, CONNECT_ATTEMPTS
+from core.vpn_switch import switch_server, remember_downloads
 
 PREFIX = "[VPN]"
 POLL_INTERVAL = 30   # seconds between checks
@@ -21,50 +20,6 @@ def _matches(current: list[str], wanted: list[str]) -> bool:
 
 def _is_saved_selection(current: dict, country: str, city: str) -> bool:
     return _matches(current["countries"], [country]) and _matches(current["cities"], [city] if city else [])
-
-
-_login_missing_logged = False
-_stopped_for_login = False  # jbot stopped the VPN because no login was saved
-
-
-def enforce_credentials(startup: bool = False) -> bool:
-    """Make gluetun use the VPN login saved in jbot's settings. gluetun starts
-    with a placeholder login (docker-compose.yml), so this also runs after every
-    gluetun restart. Returns True if a login is saved."""
-    global _login_missing_logged, _stopped_for_login
-    current = gluetun_get_credentials()
-    if current is None:
-        return credentials_configured()  # gluetun not reachable (yet)
-    cur_user, cur_password = current
-
-    if not credentials_configured():
-        # Migration: a login still set in .env (OPENVPN_USER) is taken over once
-        if cur_user and cur_password and PLACEHOLDER_LOGIN not in (cur_user, cur_password):
-            config.patch_config({"vpn_user": cur_user, "vpn_password": cur_password})
-            log("Took over the VPN login from .env, it is now managed in jbot's settings", PREFIX)
-            _login_missing_logged = False
-            return True
-        if not _login_missing_logged:
-            log("No VPN login set, enter it in jbot's settings (VPN section)", PREFIX, "warning")
-            _login_missing_logged = True
-        # Don't let OpenVPN hammer the servers with the placeholder login
-        if gluetun_get_status() == "running":
-            _stopped_for_login = gluetun_set_status("stopped")
-        return False
-
-    _login_missing_logged = False
-    user, password = config.get_config("vpn_user"), config.get_config("vpn_password")
-    # The password only at startup: a user mismatch catches every gluetun
-    # restart, and comparing passwords each round would loop on any mismatch
-    if cur_user != user or (startup and cur_password != password):
-        log("Applying the saved VPN login to gluetun", PREFIX)
-        gluetun_set_credentials(user, password)  # gluetun (re)starts the VPN with it
-        _stopped_for_login = False
-    elif _stopped_for_login:
-        if gluetun_get_status() == "stopped":
-            gluetun_set_status("running")
-        _stopped_for_login = False
-    return True
 
 
 def enforce_selection(last_error: str | None = None) -> str | None:
@@ -140,11 +95,6 @@ def startup():
         remember_downloads("RUNNING")
         return
 
-    if not enforce_credentials(startup=True):
-        remember_downloads("RUNNING")  # started once a login is saved and connects
-        return
-    current = gluetun_get_server_selection() or current
-
     country = config.get_config("vpn_country")
     city = config.get_config("vpn_city")
     if country and not _is_saved_selection(current, country, city):
@@ -177,11 +127,8 @@ def run():
             # A switch from the web UI is waiting for its tunnel, leave it alone
             if switch_lock.acquire(blocking=False):
                 try:
-                    if enforce_credentials():
-                        last_error = enforce_selection(last_error)
-                        down_since = check_tunnel(down_since)
-                    else:
-                        down_since = None
+                    last_error = enforce_selection(last_error)
+                    down_since = check_tunnel(down_since)
                 finally:
                     switch_lock.release()
             else:
