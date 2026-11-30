@@ -9,55 +9,37 @@ This stack provides a fully automated, VPN-routed download pipeline:
 
 ## Proxmox LXC (one-liner)
 
-On a Proxmox VE 8/9 host you can let a script create everything, in the style of the Proxmox helper scripts. Run it in the host shell as root:
+On a Proxmox VE 8/9 host you can create a ready-to-use LXC with the same installer engine as the [Proxmox VE helper scripts](https://community-scripts.org) (same menus, defaults/advanced settings and `update` command). Run it in the host shell as root:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/Evilcat182/jdown/proxmox_lxc/proxmox/jdown.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Evilcat182/jdown/proxmox_lxc/proxmox/ct/jdown.sh)"
 ```
 
-It asks for *Default* or *Advanced* settings and your NordVPN service credentials, then:
+It creates an unprivileged Debian 13 LXC (4 cores, 4096 MiB RAM, 20 GB disk, TUN/TAP enabled for gluetun), installs Docker, clones this repo to `/opt/jdown`, asks for your NordVPN service credentials, writes `.env` (with a generated `GLUETUN_API_KEY`) and starts the stack. The web UIs are then at `CT-IP:5800` / `5801` / `8080`, as described below.
 
-1. creates an **unprivileged Debian LXC** (Debian 13, or 12 if 13 isn't available) with `nesting=1,keyctl=1`
-2. passes `/dev/net/tun` into the container (needed by gluetun)
-3. optionally bind-mounts host directories to `/data/downloads`, `/data/movies` and `/data/series`
-4. installs Docker, clones this repo to `/opt/jdown`, writes `.env` (with a generated `GLUETUN_API_KEY`) and starts the stack
-
-Default container: 4 cores, 4096 MiB RAM, 20 GB disk, `vmbr0`, DHCP, starts on boot. The web UIs are then at `CT-IP:5800` / `5801` / `8080`, as described below.
+The scripts live in [`proxmox/ct/jdown.sh`](proxmox/ct/jdown.sh) (runs on the host) and [`proxmox/install/jdown-install.sh`](proxmox/install/jdown-install.sh) (runs inside the container), laid out like the helper-scripts repo.
 
 **After the install**
 
-- Optional settings (Plex, premium account, extraction passwords, ...): `pct enter <CTID>`, edit `/opt/jdown/.env`, then `cd /opt/jdown && docker compose up -d`.
-- Update: run `update` inside the container (git pull, pull images, rebuild jbot, recreate the stack).
+- Optional settings (Plex, premium account, extraction passwords, ...): edit `/opt/jdown/.env` in the container, then `cd /opt/jdown && docker compose up -d`.
+- Update: run `update` in the container (OS packages, git pull, pull images, rebuild jbot, recreate the stack).
 
-**Bind mounts and permissions.** All containers in the stack write as uid 1000. In an unprivileged LXC that is uid **101000** on the host. The script creates missing host directories with that owner. For existing directories (e.g. your Plex library), fix the owner on the host if you get *permission denied*:
-
-```bash
-chown -R 101000:101000 /path/on/host
-```
-
-**Without prompts.** Every setting can be passed as a variable, e.g. for a scripted install:
+**Host directories (bind mounts).** Downloads and organized media go to `/data/downloads`, `/data/movies` and `/data/series` in the container. To keep them on host storage (e.g. for Plex), add bind mounts on the host and restart the container:
 
 ```bash
-var_noninteractive=1 var_ctid=210 var_ip=192.168.1.50/24 var_gateway=192.168.1.1 \
-var_storage=local-lvm var_template_storage=local var_movies=/tank/media/movies \
-var_vpn_user=XXX var_vpn_pass=YYY bash jdown.sh
+pct set <CTID> -mp0 /tank/media/movies,mp=/data/movies -mp1 /tank/media/series,mp=/data/series
+pct reboot <CTID>
 ```
 
-| Variable | Default | |
-|---|---|---|
-| `var_ctid` | next free ID | |
-| `var_hostname` | `jdown` | |
-| `var_cpu` / `var_ram` / `var_swap` / `var_disk` | `4` / `4096` / `512` / `20` | MiB / GB |
-| `var_version` | newest | Debian `13` or `12` |
-| `var_bridge` / `var_ip` / `var_gateway` / `var_vlan` / `var_dns` | `vmbr0` / `dhcp` / – / – / – | |
-| `var_storage` / `var_template_storage` | asked if more than one | |
-| `var_password` | – | root password; empty = console autologin |
-| `var_onboot` | `1` | |
-| `var_downloads` / `var_movies` / `var_series` | – | host paths for the bind mounts |
-| `var_vpn_user` / `var_vpn_pass` | asked | |
-| `JDOWN_BRANCH` | `proxmox_lxc` | branch to install, e.g. `dev` |
+All containers in the stack write as uid 1000, which is uid **101000** on the host in an unprivileged LXC, so the host directories must be writable by it:
 
-**Troubleshooting.** If Docker containers fail to start inside the LXC with a `permission denied` error from runc/sysctl, update the Proxmox host (`apt update && apt full-upgrade`), since that's an AppArmor/LXC incompatibility fixed in newer `pve-container`/`lxc-pve` packages. Docker on a ZFS root disk needs ZFS 2.2 or newer (PVE 8.1+).
+```bash
+chown -R 101000:101000 /tank/media/movies /tank/media/series
+```
+
+**Without prompts.** The engine's usual variables work (`var_ctid`, `var_cpu`, `var_ram`, `var_disk`, `var_net`, `var_brg`, ...). On top of that, `var_vpn_user` / `var_vpn_pass` skip the VPN prompt and `JDOWN_BRANCH` picks the branch to install (default `proxmox_lxc`).
+
+**Troubleshooting.** If Docker containers fail to start inside the LXC with a `permission denied` error from runc/sysctl, update the Proxmox host (`apt update && apt full-upgrade`). That's an AppArmor/LXC incompatibility fixed in newer `pve-container`/`lxc-pve` packages.
 
 ## 1. Create .env
 
