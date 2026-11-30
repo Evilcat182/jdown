@@ -28,8 +28,6 @@ var_tun="${var_tun:-yes}" # gluetun needs /dev/net/tun
 # Only exported variables reach the install through lxc-attach.
 export JDOWN_REPO="${JDOWN_REPO:-https://github.com/Evilcat182/jdown.git}"
 export JDOWN_BRANCH="${JDOWN_BRANCH:-proxmox_lxc}"
-export var_vpn_user="${var_vpn_user:-}"
-export var_vpn_pass="${var_vpn_pass:-}"
 
 # The engine draws banners from its own repo, which has none for jdown.
 get_header() {
@@ -87,9 +85,10 @@ description
 
 msg_ok "Completed successfully!\n"
 echo -e "${CREATING}${GN}${APP} setup has been successfully initialized!${CL}"
+echo -e "${INFO}${YW} Next: enter your VPN login (NordVPN service credentials) in jbot's settings:${CL}"
+echo -e "${TAB}${GATEWAY}${BGN}http://${IP}:8080/settings#vpn${CL}"
 echo -e "${INFO}${YW} Access it using the following URLs:${CL}"
 echo -e "${TAB}${GATEWAY}${BGN}https://${IP}:5800${CL} ${YW}(JDownloader)${CL}"
 echo -e "${TAB}${GATEWAY}${BGN}http://${IP}:5801${CL} ${YW}(Firefox)${CL}"
 echo -e "${TAB}${GATEWAY}${BGN}http://${IP}:8080${CL} ${YW}(jbot)${CL}"
-echo -e "${INFO}${YW} Optional settings (Plex, premium account, ...): edit /opt/jdown/.env, then${CL}"
-echo -e "${TAB}${YW}cd /opt/jdown && docker compose up -d${CL}"
+echo -e "${INFO}${YW} Plex, premium account and archive passwords are set there too.${CL}"

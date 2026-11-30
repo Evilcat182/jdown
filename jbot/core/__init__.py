@@ -9,6 +9,7 @@ __all__ = [
     "jdown_wait_not_ready",
     "jdown_wait_for_dialog",
     "jdown_archivepassword_add",
+    "jdown_apply_extraction_passwords",
     "jdown_ensure_premium_account",
     "jdown_config_set",
     "jdown_list_dialogs",
@@ -42,6 +43,9 @@ __all__ = [
     "gluetun_probe_tunnel",
     "gluetun_wait_connected",
     "gluetun_restart_vpn",
+    "gluetun_get_credentials",
+    "gluetun_set_credentials",
+    "gluetun_set_status",
 ]
 
 _lazy = [
@@ -51,6 +55,7 @@ _lazy = [
     "jdown_wait_not_ready",
     "jdown_wait_for_dialog",
     "jdown_archivepassword_add",
+    "jdown_apply_extraction_passwords",
     "jdown_ensure_premium_account",
     "jdown_config_set",
     "jdown_list_dialogs",
@@ -88,6 +93,9 @@ _lazy_gluetun = [
     "gluetun_probe_tunnel",
     "gluetun_wait_connected",
     "gluetun_restart_vpn",
+    "gluetun_get_credentials",
+    "gluetun_set_credentials",
+    "gluetun_set_status",
 ]
 
 

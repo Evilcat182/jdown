@@ -30,10 +30,12 @@
         <a href="#automation">Automation</a>
         <a href="#vpn">VPN</a>
         <a href="#plex">Plex</a>
+        <a href="#jdownloader">JDownloader</a>
         <a href="#movies">Movie naming</a>
         <a href="#series">Series naming</a>
         <a href="#exclusions">Skipped files</a>
         <a href="#matching">File matching</a>
+        <a href="#advanced">Advanced</a>
       </nav>
 
       <div class="settings-main">
@@ -116,6 +118,23 @@
             </div>
             <div class="row">
               <div>
+                <label class="row-key" for="vpn-user">Username</label>
+                <div class="row-hint">NordVPN service credentials (Dashboard → Manual setup), not your e-mail</div>
+              </div>
+              <input class="input mono" id="vpn-user" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="row">
+              <div>
+                <label class="row-key" for="vpn-password">Password</label>
+              </div>
+              <input class="input mono" id="vpn-password" type="password" autocomplete="new-password">
+            </div>
+            <div class="vpn-foot">
+              <div class="vpn-note" id="vpn-login-note"></div>
+              <button class="btn btn-primary btn-sm" id="btn-vpn-login" onclick="saveVpnLogin()">Save login &amp; connect</button>
+            </div>
+            <div class="row vpn-login-foot">
+              <div>
                 <div class="row-key">Connection</div>
               </div>
               <div class="vpn-status">
@@ -158,6 +177,16 @@
             </div>
             <div class="row">
               <div>
+                <label class="row-key" for="s-plex_token">Token</label>
+                <div class="row-hint">Your X-Plex-Token</div>
+              </div>
+              <div class="secret-field" data-key="plex_token">
+                <input class="input mono" id="s-plex_token" type="password" autocomplete="new-password">
+                <button class="btn btn-quiet btn-sm" type="button" onclick="clearSecret('plex_token')">Remove</button>
+              </div>
+            </div>
+            <div class="row">
+              <div>
                 <label class="row-key" for="s-plex_movie_lib_name">Movie library</label>
                 <div class="row-hint">Name exactly as shown in Plex</div>
               </div>
@@ -169,6 +198,51 @@
                 <div class="row-hint">Name exactly as shown in Plex</div>
               </div>
               <input class="input" id="s-plex_show_lib_name" placeholder="TV Shows" autocomplete="off">
+            </div>
+          </div>
+        </section>
+
+        <!-- JDownloader -->
+        <section id="jdownloader">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">JDownloader</h2>
+              <p class="section-sub">Passed on to JDownloader when you save.</p>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="row">
+              <div>
+                <label class="row-key" for="s-extraction_passwords">Archive passwords</label>
+                <div class="row-hint">Tried when extracting archives. Removing one here does not remove it from JDownloader</div>
+              </div>
+              <div>
+                <input class="input mono" id="s-extraction_passwords" autocomplete="off" spellcheck="false">
+                <div class="input-hint">Separated by commas</div>
+              </div>
+            </div>
+            <div class="row">
+              <div>
+                <label class="row-key" for="s-premium_account_hoster">Premium hoster</label>
+                <div class="row-hint">Domain of the hoster</div>
+              </div>
+              <input class="input mono" id="s-premium_account_hoster" placeholder="rapidgator.net" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="row">
+              <div>
+                <label class="row-key" for="s-premium_account_username">Premium username</label>
+              </div>
+              <input class="input" id="s-premium_account_username" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="row">
+              <div>
+                <label class="row-key" for="s-premium_account_password">Premium password</label>
+                <div class="row-hint">Added to JDownloader if it doesn't have an account for this user yet</div>
+              </div>
+              <div class="secret-field" data-key="premium_account_password">
+                <input class="input mono" id="s-premium_account_password" type="password" autocomplete="new-password">
+                <button class="btn btn-quiet btn-sm" type="button" onclick="clearSecret('premium_account_password')">Remove</button>
+              </div>
             </div>
           </div>
         </section>
@@ -301,6 +375,28 @@
                 <div class="input-hint">Field names, separated by commas</div>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- Advanced -->
+        <section id="advanced">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Advanced</h2>
+              <p class="section-sub">Folder paths and the debug output of the JDownloader and Firefox containers are set in <code>.env</code>.</p>
+            </div>
+          </div>
+          <div class="panel">
+            <label class="toggle-row">
+              <span>
+                <span class="toggle-name">Debug logging</span><br>
+                <span class="toggle-desc">Show jbot's debug messages in the log</span>
+              </span>
+              <span class="switch">
+                <input type="checkbox" id="s-debug">
+                <span class="slider"></span>
+              </span>
+            </label>
           </div>
         </section>
 
@@ -450,6 +546,17 @@
       ]).then(([status, cfg]) => {
         applyStatus(status);
 
+        // Secrets: never sent by jbot, only whether one is saved
+        renderSecrets(cfg.secrets_set || {});
+
+        // JDownloader
+        document.getElementById('s-extraction_passwords').value     = cfg.extraction_passwords     ?? '';
+        document.getElementById('s-premium_account_hoster').value   = cfg.premium_account_hoster   ?? '';
+        document.getElementById('s-premium_account_username').value = cfg.premium_account_username ?? '';
+
+        // Advanced
+        document.getElementById('s-debug').checked = !!cfg.debug;
+
         // Plex
         document.getElementById('s-plex_api_root').value       = cfg.plex_api_root       ?? '';
         document.getElementById('s-plex_movie_lib_name').value = cfg.plex_movie_lib_name ?? '';
@@ -486,6 +593,13 @@
       const gv = id => document.getElementById(id)?.value ?? '';
 
       const payload = {
+        plex_token:               secretValue('plex_token'),
+        premium_account_password: secretValue('premium_account_password'),
+        extraction_passwords:     gv('s-extraction_passwords'),
+        premium_account_hoster:   gv('s-premium_account_hoster').trim(),
+        premium_account_username: gv('s-premium_account_username').trim(),
+        debug:                    document.getElementById('s-debug').checked,
+
         plex_api_root:       gv('s-plex_api_root'),
         plex_movie_lib_name: gv('s-plex_movie_lib_name'),
         plex_show_lib_name:  gv('s-plex_show_lib_name'),
@@ -519,6 +633,7 @@
           if (data.ok) {
             showToast('Settings saved', 'ok');
             status.textContent = 'Saved';
+            fetch('/api/settings').then(r => r.json()).then(cfg => renderSecrets(cfg.secrets_set || {}));
           } else {
             const keys = Object.keys(data.errors || {}).join(', ');
             showToast('Not saved: check ' + (keys || 'the values'), 'err');
@@ -527,6 +642,35 @@
         })
         .catch(() => showToast('Not saved: jbot did not respond', 'err'))
         .finally(() => { btn.disabled = false; btn.textContent = 'Save settings'; });
+    }
+
+    // ── Secret fields ─────────────────────────────────────────────────────────
+    // Empty = keep the saved value (sent as null), typed = replace it,
+    // "Remove" = clear it (sent as "").
+    function renderSecrets(secretsSet) {
+      document.querySelectorAll('.secret-field').forEach(el => {
+        const key = el.dataset.key;
+        const input = el.querySelector('input');
+        input.value = '';
+        delete el.dataset.clear;
+        el.classList.remove('clearing');
+        input.placeholder = secretsSet[key] ? '•••••••• saved, type to replace' : 'Not set';
+        el.querySelector('button').hidden = !secretsSet[key];
+      });
+    }
+    function clearSecret(key) {
+      const el = document.querySelector(`.secret-field[data-key="${key}"]`);
+      const input = el.querySelector('input');
+      input.value = '';
+      el.dataset.clear = '1';
+      el.classList.add('clearing');
+      input.placeholder = 'Removed when you save';
+    }
+    function secretValue(key) {
+      const el = document.querySelector(`.secret-field[data-key="${key}"]`);
+      const value = el.querySelector('input').value;
+      if (value) return value;
+      return el.dataset.clear ? '' : null;
     }
 
     function escAttr(s) {
@@ -554,6 +698,61 @@
       const note = document.getElementById('vpn-note');
       note.textContent = text;
       note.className = 'vpn-note' + (isErr ? ' err' : '');
+    }
+
+    let vpnLoginSaved = false;
+
+    function renderVpnLogin(login, fillInputs) {
+      login = login || {};
+      vpnLoginSaved = !!login.password_set;
+      const pw = document.getElementById('vpn-password');
+      if (fillInputs) {
+        document.getElementById('vpn-user').value = login.user || '';
+        pw.value = '';
+      }
+      pw.placeholder = login.password_set ? '•••••••• saved, type to replace' : 'Not set';
+      const note = document.getElementById('vpn-login-note');
+      note.textContent = login.configured ? '' : 'Enter your VPN login to connect';
+      note.className = 'vpn-note' + (login.configured ? '' : ' err');
+    }
+
+    function saveVpnLogin() {
+      const user = document.getElementById('vpn-user').value.trim();
+      const password = document.getElementById('vpn-password').value;
+      if (!user || (!password && !vpnLoginSaved)) {
+        showToast('Enter username and password', 'err');
+        return;
+      }
+      const btn = document.getElementById('btn-vpn-login');
+      const started = Date.now();
+      btn.disabled = true;
+      vpnSwitching = true;
+      showVpnOverlay('Connecting with the new login…', `Waiting for gluetun to connect, up to ${VPN_TIMEOUT_S}s`);
+      const countdown = setInterval(() => {
+        const left = Math.max(0, VPN_TIMEOUT_S - Math.floor((Date.now() - started) / 1000));
+        document.getElementById('vpn-overlay-sub').textContent = `Waiting for gluetun to connect, up to ${left}s`;
+      }, 1000);
+      fetch('/api/vpn/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user, password: password || null }),
+      })
+        .then(r => r.json())
+        .then(data => {
+          if (!data.ok) throw new Error(data.error || 'Not connected');
+          showToast(`VPN connected, IP ${data.public_ip.public_ip}`, 'ok');
+        })
+        .catch(err => {
+          showToast('VPN not connected', 'err');
+          setVpnNote(err.message || 'VPN not connected', true);
+        })
+        .finally(() => {
+          clearInterval(countdown);
+          vpnSwitching = false;
+          hideVpnOverlay();
+          btn.disabled = false;
+          loadVpn();
+        });
     }
 
     function renderVpnStatus(data) {
@@ -594,7 +793,8 @@
 
     function loadVpn(fillSelects = true) {
       return fetch('/api/vpn').then(r => r.json()).then(data => {
-        const ok = renderVpnStatus(data);
+        renderVpnLogin(data.login, fillSelects);
+        const ok = renderVpnStatus(data) && !!(data.login || {}).configured;
         if (!fillSelects) return;
 
         const countrySel = document.getElementById('vpn-country');

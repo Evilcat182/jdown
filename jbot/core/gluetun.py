@@ -11,6 +11,9 @@ CONNECT_TIMEOUT = 20   # seconds to wait for a tunnel from one server
 CONNECT_ATTEMPTS = 3   # servers to try before a switch counts as failed
 PROBE_URL = "https://ipinfo.io/json"
 PROBE_TIMEOUT = 5
+# OPENVPN_USER/OPENVPN_PASSWORD default in docker-compose.yml. gluetun refuses
+# to start without a user, the real login comes from jbot's settings.
+PLACEHOLDER_LOGIN = "jbot-unset"
 
 # Held while a server switch waits for its tunnel, so the VPN watcher
 # does not reconnect in the middle of it
@@ -96,6 +99,38 @@ def gluetun_set_server_selection(country: str, city: str = "") -> tuple[bool, st
     return True, message
 
 
+def gluetun_get_credentials() -> tuple[str, str] | None:
+    """Return (user, password) of the OpenVPN login gluetun runs with."""
+    settings = gluetun_get_settings()
+    if settings is None:
+        return None
+    openvpn = settings.get("openvpn") or {}
+    return openvpn.get("user") or "", openvpn.get("password") or ""
+
+
+def gluetun_set_credentials(user: str, password: str) -> tuple[bool, str]:
+    """Change the OpenVPN login. A running VPN reconnects with it, a stopped
+    one keeps it for the next start. Returns (ok, message)."""
+    res = _request("PUT", "/v1/vpn/settings", {"openvpn": {"user": user, "password": password}})
+    if res is None:
+        return False, "Gluetun control server not reachable"
+    message = res.text.strip()
+    if res.status_code != 200:
+        log(f"Changing the VPN login failed: HTTP {res.status_code}: {message}", PREFIX, "error")
+        return False, message or f"HTTP {res.status_code}"
+    return True, message
+
+
+def gluetun_set_status(status: str) -> bool:
+    """Start ("running") or stop ("stopped") the VPN."""
+    res = _request("PUT", "/v1/vpn/status", {"status": status})
+    if res is None or res.status_code != 200:
+        log(f"Setting VPN status '{status}' failed: {res.text.strip() if res is not None else 'not reachable'}",
+            PREFIX, "error")
+        return False
+    return True
+
+
 def gluetun_probe_tunnel() -> dict | None:
     """Fetch the public IP through gluetun's HTTP proxy. Gluetun's firewall only
     lets this through a working tunnel, so it also works when gluetun's own IP
@@ -137,13 +172,7 @@ def gluetun_wait_connected(timeout: int = CONNECT_TIMEOUT) -> dict | None:
 
 def gluetun_restart_vpn() -> bool:
     """Reconnect the VPN, gluetun picks a new random server from the filter."""
-    for status in ("stopped", "running"):
-        res = _request("PUT", "/v1/vpn/status", {"status": status})
-        if res is None or res.status_code != 200:
-            log(f"Setting VPN status '{status}' failed: {res.text.strip() if res is not None else 'not reachable'}",
-                PREFIX, "error")
-            return False
-    return True
+    return gluetun_set_status("stopped") and gluetun_set_status("running")
 
 
 def gluetun_get_locations(provider: str, vpn_type: str) -> dict[str, list[str]] | None:

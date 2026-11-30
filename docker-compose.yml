@@ -12,8 +12,10 @@ services:
       - VPN_SERVICE_PROVIDER=nordvpn
       - TZ=Europe/Berlin
       - VPN_TYPE=openvpn
-      - OPENVPN_USER=${OPENVPN_USER}
-      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD}
+      # The VPN login is set in jbot's web UI and pushed through the control
+      # server. gluetun refuses to start without one, hence the placeholder.
+      - OPENVPN_USER=${OPENVPN_USER:-jbot-unset}
+      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD:-jbot-unset}
       - SERVER_COUNTRIES=Switzerland
       - SERVER_HOSTNAMES_NOT=*onion*
       # ── Built-in HTTP proxy (for mobile device proxy settings) ──────────────
@@ -42,9 +44,11 @@ services:
     image: jlesage/firefox:v26.09.1
     container_name: firefox
     network_mode: service:gluetun
+    # Only started, not healthy: without a VPN login gluetun is never healthy.
+    # Nothing leaks meanwhile, gluetun's firewall blocks traffic outside the tunnel.
     depends_on:
       gluetun:
-        condition: service_healthy
+        condition: service_started
     environment:
       - USER_ID=1000
       - GROUP_ID=1000
@@ -63,9 +67,11 @@ services:
     image: jlesage/jdownloader-2:v26.09.1
     container_name: jdownloader
     network_mode: service:gluetun
+    # Only started, not healthy: without a VPN login gluetun is never healthy.
+    # Nothing leaks meanwhile, gluetun's firewall blocks traffic outside the tunnel.
     depends_on:
       gluetun:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3128/jd/version || exit 1"]
       interval: 15s
@@ -100,17 +106,10 @@ services:
     ports:
       - 8080:8080
     environment:
+      # App settings (VPN login, Plex, premium account, ...) live in the web UI
+      # and /config/jbot.json, only deployment values are passed here.
       - API_BASE_URL=http://gluetun:3128
-      - DEBUG=${DEBUG}
       - TZ=Europe/Berlin
-      - EXTRACTION_PASSWORDS=${EXTRACTION_PASSWORDS}
-      - PREMIUM_ACCOUNT_HOSTER=${PREMIUM_ACCOUNT_HOSTER}
-      - PREMIUM_ACCOUNT_USERNAME=${PREMIUM_ACCOUNT_USERNAME}
-      - PREMIUM_ACCOUNT_PASSWORD=${PREMIUM_ACCOUNT_PASSWORD}
-      - PLEX_API_ROOT=${PLEX_API_ROOT}
-      - PLEX_TOKEN=${PLEX_TOKEN}
-      - PLEX_MOVIE_LIB_NAME=${PLEX_MOVIE_LIB_NAME}
-      - PLEX_SHOW_LIB_NAME=${PLEX_SHOW_LIB_NAME}
       - GLUETUN_API_URL=http://gluetun:8000
       - GLUETUN_API_KEY=${GLUETUN_API_KEY}
     volumes:

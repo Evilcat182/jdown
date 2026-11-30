@@ -1,7 +1,7 @@
 import config
 from .gluetun import (
     gluetun_set_server_selection, gluetun_wait_connected, gluetun_restart_vpn,
-    CONNECT_TIMEOUT, CONNECT_ATTEMPTS,
+    gluetun_set_credentials, CONNECT_TIMEOUT, CONNECT_ATTEMPTS,
 )
 from .jdownloader import jdown_downloads_suspend, jdown_downloads_resume
 from .logger import log
@@ -76,3 +76,36 @@ def switch_server(country: str, city: str = "", fallback: tuple[str, str] | None
         remember_downloads(downloads)
         error += ". Downloads restart once the VPN is connected"
     return {"ok": False, "status": 504, "error": error + ". Check the gluetun logs."}
+
+
+def credentials_configured() -> bool:
+    return bool(config.get_config("vpn_user") and config.get_config("vpn_password"))
+
+
+def apply_credentials() -> dict:
+    """Push the saved VPN login to gluetun (which reconnects with it) and wait
+    for a tunnel, with downloads stopped in between.
+
+    Returns {"ok", "status", "message"/"error", "public_ip", "downloads"}.
+    The caller must hold gluetun.switch_lock."""
+    if not credentials_configured():
+        return {"ok": False, "status": 400, "error": "Enter the VPN username and password first"}
+
+    downloads = jdown_downloads_suspend()
+    ok, message = gluetun_set_credentials(config.get_config("vpn_user"), config.get_config("vpn_password"))
+    if not ok:
+        jdown_downloads_resume(downloads)
+        return {"ok": False, "status": 502, "error": message}
+
+    info = wait_for_tunnel("the new login")
+    if info:
+        log(f"VPN connected with the new login (IP {info.get('public_ip')})", PREFIX)
+        jdown_downloads_resume(downloads)
+        return {"ok": True, "status": 200, "message": message, "public_ip": info, "downloads": downloads}
+
+    remember_downloads(downloads or "RUNNING")
+    error = (f"No VPN connection after trying {CONNECT_ATTEMPTS} servers. The login is saved, "
+             "check it (NordVPN service credentials, not your account e-mail) and the gluetun logs. "
+             "Downloads start once the VPN is connected")
+    log(error, PREFIX, "warning")
+    return {"ok": False, "status": 504, "error": error}

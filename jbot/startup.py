@@ -1,6 +1,6 @@
 import sys
 import config
-from core import log, jdown_wait_ready, jdown_archivepassword_add, jdown_ensure_premium_account, jdown_config_set
+from core import log, jdown_wait_ready, jdown_apply_extraction_passwords, jdown_ensure_premium_account, jdown_config_set
 
 log(f"startup.py started with API_BASE_URL='{config.get_config("api_base_url")}'", type="debug")
 log(f"startup.py DEBUG mode is {'ON' if config.get_config("debug") else 'OFF'}", type="debug")
@@ -10,14 +10,7 @@ if not jdown_wait_ready():
     sys.exit(1)
 
 log("JDownloader is ready", type="debug")
-for pwd in config.get_config("extraction_passwords").split(","):
-    pwd = pwd.strip()
-    if not pwd:
-        continue
-    if jdown_archivepassword_add(pwd):
-        log(f"Added Archive extract Password '{pwd}'")
-    else:
-        log(f"Failed to add Archive extract Password '{pwd}'", type="error")
+jdown_apply_extraction_passwords()
 
 if not jdown_ensure_premium_account():
     log("Premium account setup failed, continuing anyway", type="error")
