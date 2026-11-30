@@ -62,6 +62,7 @@ update_deb_based() {
   msg_info "Updating ${APP}"
   cd /opt/jdown || exit 1
   $STD git pull --ff-only
+  ln -sf /opt/jdown/config.sh /usr/local/bin/config
   msg_ok "Updated ${APP} to $(git rev-parse --short HEAD)"
 
   msg_info "Pulling images and rebuilding jbot"
@@ -91,5 +92,4 @@ echo -e "${INFO}${YW} Access it using the following URLs:${CL}"
 echo -e "${TAB}${GATEWAY}${BGN}https://${IP}:5800${CL} ${YW}(JDownloader)${CL}"
 echo -e "${TAB}${GATEWAY}${BGN}http://${IP}:5801${CL} ${YW}(Firefox)${CL}"
 echo -e "${TAB}${GATEWAY}${BGN}http://${IP}:8080${CL} ${YW}(jbot)${CL}"
-echo -e "${INFO}${YW} Optional settings (Plex, premium account, ...): edit /opt/jdown/.env, then${CL}"
-echo -e "${TAB}${YW}cd /opt/jdown && docker compose up -d${CL}"
+echo -e "${INFO}${YW} Change settings (VPN, Plex, premium account, ...): run ${BGN}config${CL}${YW} in the container${CL}"

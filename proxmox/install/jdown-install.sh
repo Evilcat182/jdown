@@ -44,6 +44,9 @@ setup_deb_based() {
   $STD git clone --branch "$JDOWN_BRANCH" "$JDOWN_REPO" "$APP_DIR"
   msg_ok "Cloned jdown to ${APP_DIR}"
 
+  # `config` opens the settings TUI (edits .env and applies it)
+  ln -sf "$APP_DIR/config.sh" /usr/local/bin/config
+
   vpn_user="${var_vpn_user:-}"
   vpn_pass="${var_vpn_pass:-}"
   while [[ -z "$vpn_user" ]]; do

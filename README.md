@@ -21,7 +21,7 @@ The scripts live in [`proxmox/ct/jdown.sh`](proxmox/ct/jdown.sh) (runs on the ho
 
 **After the install**
 
-- Optional settings (Plex, premium account, extraction passwords, ...): edit `/opt/jdown/.env` in the container, then `cd /opt/jdown && docker compose up -d`.
+- Settings (VPN login, Plex, premium account, extraction passwords, ...): run `config` in the container. It lists every `.env` variable, lets you edit them, saves `.env` (with a `.env.bak` backup) and recreates the containers so the changes apply. Outside the LXC the same tool is `./config.sh`.
 - Update: run `update` in the container (OS packages, git pull, pull images, rebuild jbot, recreate the stack).
 
 **Host directories (bind mounts).** Downloads and organized media go to `/data/downloads`, `/data/movies` and `/data/series` in the container. To keep them on host storage (e.g. for Plex), add bind mounts on the host and restart the container:
