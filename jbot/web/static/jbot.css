@@ -711,15 +711,3 @@ body.modal-open { overflow: hidden; }
   *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; }
   .spinner { animation: spin 2.4s linear infinite !important; }
 }
-
-/* Startup notice on the dashboard */
-.notice {
-  margin: 0 0 16px;
-  padding: 12px 16px;
-  border-radius: 10px;
-  background: var(--warn-bg);
-  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
-  font-size: 14px;
-  line-height: 1.45;
-}
-.notice a { color: var(--signal-tx); font-weight: 600; text-underline-offset: 3px; }

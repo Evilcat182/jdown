@@ -45,7 +45,6 @@
   </header>
 
   <main class="page">
-    <div class="notice" id="health-notice" role="status" aria-live="polite" hidden></div>
     <div class="dash">
       <div class="dash-main">
 
@@ -610,25 +609,6 @@
 
     pollDownloads();
     setInterval(pollDownloads, 4000);
-
-    // Startup notice: jbot runs before JDownloader is ready, e.g. while the
-    // VPN login is missing and JDownloader can't finish its first start
-    function pollHealth() {
-      fetch('/api/health').then(r => r.json()).then(h => {
-        const el = document.getElementById('health-notice');
-        if (!h.vpn_login) {
-          el.innerHTML = 'No VPN login yet. <a href="/settings#vpn">Enter it in the settings</a> to connect. JDownloader needs the VPN to finish its first start.';
-        } else if (!h.jdownloader_ready) {
-          el.textContent = 'Waiting for JDownloader to start… On the first start it downloads its files through the VPN, this can take a few minutes.';
-        } else {
-          el.hidden = true;
-          return;
-        }
-        el.hidden = false;
-      }).catch(() => {});
-    }
-    pollHealth();
-    setInterval(pollHealth, 5000);
 
     pollLogs();
     setInterval(pollLogs, 2000);

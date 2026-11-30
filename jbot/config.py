@@ -175,7 +175,7 @@ def _env_value(key: str):
         return None
 
 
-def _load() -> dict:
+def _load():
     file_data = _load_file()
     for key, spec in _SCHEMA.items():
         value = spec.get("default")
@@ -195,17 +195,13 @@ def _load() -> dict:
             log(f"Config '{key}' taken over from env var {spec['env']}", _PREFIX)
             value = env_value
         _store[key] = value
-    return file_data
 
 
-# startup.py runs as its own process (and is retried while JDownloader is not
-# ready), so only write the file when loading actually changed something:
-# otherwise it could overwrite a change just saved by the main process.
-if _load() != _store:
-    _save()
+_load()
 for key, ev in _EVENTS.items():
     ev.set() if _store.get(key) else ev.clear()
 set_debug(bool(_store.get("debug")))
+_save()
 
 
 # ── Change listeners ──────────────────────────────────────────────────────────

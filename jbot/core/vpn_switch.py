@@ -5,7 +5,6 @@ from .gluetun import (
 )
 from .jdownloader import jdown_downloads_suspend, jdown_downloads_resume
 from .logger import log
-from .state import jdownloader_ready
 
 PREFIX = "[VPN]"
 
@@ -92,8 +91,7 @@ def apply_credentials() -> dict:
     if not credentials_configured():
         return {"ok": False, "status": 400, "error": "Enter the VPN username and password first"}
 
-    # Before JDownloader is ready there are no downloads to stop (and no API to ask)
-    downloads = jdown_downloads_suspend() if jdownloader_ready.is_set() else None
+    downloads = jdown_downloads_suspend()
     ok, message = gluetun_set_credentials(config.get_config("vpn_user"), config.get_config("vpn_password"))
     if not ok:
         jdown_downloads_resume(downloads)

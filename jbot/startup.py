@@ -4,10 +4,10 @@ from core import log, jdown_wait_ready, jdown_apply_extraction_passwords, jdown_
 
 log(f"startup.py started with API_BASE_URL='{config.get_config("api_base_url")}'", type="debug")
 log(f"startup.py DEBUG mode is {'ON' if config.get_config("debug") else 'OFF'}", type="debug")
-# Exit code 2 = JDownloader not ready yet, main.py retries quietly
-log("Waiting for JDownloader to get ready ...", type="debug")
-if not jdown_wait_ready(quiet=True):
-    sys.exit(2)
+log("Waiting for JDownloader to get ready ...")
+if not jdown_wait_ready():
+    log("JDownloader did not become ready in time", type="error")
+    sys.exit(1)
 
 log("JDownloader is ready", type="debug")
 jdown_apply_extraction_passwords()
