@@ -47,18 +47,50 @@ setup_deb_based() {
   # `config` opens the settings TUI (edits .env and applies it)
   ln -sf "$APP_DIR/config.sh" /usr/local/bin/config
 
+  # ── VPN: WireGuard (default, no login throttling) or OpenVPN ─────────────
+  vpn_type="${var_vpn_type:-}"
+  while [[ "$vpn_type" != "wireguard" && "$vpn_type" != "openvpn" ]]; do
+    read -r -p "${TAB3}VPN type: [w]ireguard (recommended) or [o]penvpn? <W/o>: " vpn_type || { msg_error "No VPN type given"; exit 1; }
+    case "${vpn_type,,}" in
+      "" | w | wireguard) vpn_type="wireguard" ;;
+      o | openvpn) vpn_type="openvpn" ;;
+    esac
+  done
+
+  wg_key="${var_wg_key:-}"
   vpn_user="${var_vpn_user:-}"
   vpn_pass="${var_vpn_pass:-}"
-  while [[ -z "$vpn_user" ]]; do
-    read -r -p "${TAB3}NordVPN service username (Dashboard → Manual setup → Service credentials): " vpn_user || { msg_error "No VPN username given"; exit 1; }
-  done
-  while [[ -z "$vpn_pass" ]]; do
-    read -r -s -p "${TAB3}NordVPN service password: " vpn_pass || { msg_error "No VPN password given"; exit 1; }
-    echo
-  done
-  if [[ "$vpn_user$vpn_pass" == *"'"* ]]; then
-    msg_error "VPN credentials must not contain a single quote (')"
-    exit 1
+  if [[ "$vpn_type" == "wireguard" ]]; then
+    while [[ ! "$wg_key" =~ ^[A-Za-z0-9+/]{43}=$ ]]; do
+      echo -e "${TAB3}Paste your NordVPN WireGuard private key, or an access token to fetch it"
+      echo -e "${TAB3}(my.nordaccount.com → NordVPN → Access tokens → Generate new token)."
+      read -r -s -p "${TAB3}Key or token: " wg_input || { msg_error "No WireGuard key given"; exit 1; }
+      echo
+      wg_input="${wg_input//[[:space:]]/}"
+      if [[ "$wg_input" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+        wg_key="$wg_input"
+      elif [[ -n "$wg_input" ]]; then
+        if wg_key="$(printf '%s\n' "$wg_input" | "$APP_DIR/config.sh" --nordvpn-key)"; then
+          msg_ok "Got the WireGuard key from NordVPN (you can revoke the token now)"
+        else
+          wg_key=""
+          msg_error "NordVPN returned no WireGuard key for this token, try again"
+        fi
+      fi
+    done
+    unset wg_input
+  else
+    while [[ -z "$vpn_user" ]]; do
+      read -r -p "${TAB3}NordVPN service username (Dashboard → Manual setup → Service credentials): " vpn_user || { msg_error "No VPN username given"; exit 1; }
+    done
+    while [[ -z "$vpn_pass" ]]; do
+      read -r -s -p "${TAB3}NordVPN service password: " vpn_pass || { msg_error "No VPN password given"; exit 1; }
+      echo
+    done
+    if [[ "$vpn_user$vpn_pass" == *"'"* ]]; then
+      msg_error "VPN credentials must not contain a single quote (')"
+      exit 1
+    fi
   fi
 
   msg_info "Configuring jdown"
@@ -69,13 +101,15 @@ setup_deb_based() {
   done
   cp "$APP_DIR/.env.example" "$APP_DIR/.env"
   chmod 600 "$APP_DIR/.env"
+  set_env VPN_TYPE "$vpn_type"
+  set_env WIREGUARD_PRIVATE_KEY "$wg_key"
   set_env OPENVPN_USER "$vpn_user"
   set_env OPENVPN_PASSWORD "$vpn_pass"
   set_env GLUETUN_API_KEY "$(openssl rand -hex 16)"
   set_env DOWNLOADS_PATH "$DATA_DIR/downloads"
   set_env MOVIE_DESTINATION "$DATA_DIR/movies"
   set_env SERIES_DESTINATION "$DATA_DIR/series"
-  unset vpn_pass
+  unset vpn_pass wg_key
   msg_ok "Configured jdown"
 
   msg_info "Pulling images and building jbot (Patience)"

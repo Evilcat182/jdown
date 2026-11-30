@@ -2,7 +2,7 @@
 
 This stack provides a fully automated, VPN-routed download pipeline:
 
-- **gluetun** — routes all traffic through a VPN (NordVPN/OpenVPN), acts as the shared network namespace for all services
+- **gluetun** — routes all traffic through a VPN (NordVPN, WireGuard or OpenVPN), acts as the shared network namespace for all services
 - **firefox** — containerized browser with uBlock Origin and the JDownloader extension pre-installed, so Click & Load works out of the box
 - **jdownloader** — download manager, accessible via web UI, all traffic goes through the VPN
 - **jdown-bot** — Python automation layer that auto-starts downloads, organizes finished files into movie/series destinations, renames them, and triggers a Plex media scan on success
@@ -15,7 +15,7 @@ On a Proxmox VE 8/9 host you can create a ready-to-use LXC with the same install
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Evilcat182/jdown/proxmox_lxc/proxmox/ct/jdown.sh)"
 ```
 
-It creates an unprivileged Debian 13 LXC (4 cores, 4096 MiB RAM, 20 GB disk, TUN/TAP enabled for gluetun), installs Docker, clones this repo to `/opt/jdown`, asks for your NordVPN service credentials, writes `.env` (with a generated `GLUETUN_API_KEY`) and starts the stack. The web UIs are then at `CT-IP:5800` / `5801` / `8080`, as described below.
+It creates an unprivileged Debian 13 LXC (4 cores, 4096 MiB RAM, 20 GB disk, TUN/TAP enabled for gluetun), installs Docker, clones this repo to `/opt/jdown`, asks for the VPN type and your NordVPN WireGuard key (or an access token, from which it fetches the key) or, for OpenVPN, your service credentials, writes `.env` (with a generated `GLUETUN_API_KEY`) and starts the stack. The web UIs are then at `CT-IP:5800` / `5801` / `8080`, as described below.
 
 The scripts live in [`proxmox/ct/jdown.sh`](proxmox/ct/jdown.sh) (runs on the host) and [`proxmox/install/jdown-install.sh`](proxmox/install/jdown-install.sh) (runs inside the container), laid out like the helper-scripts repo.
 
@@ -37,7 +37,9 @@ All containers in the stack write as uid 1000, which is uid **101000** on the ho
 chown -R 101000:101000 /tank/media/movies /tank/media/series
 ```
 
-**Without prompts.** The engine's usual variables work (`var_ctid`, `var_cpu`, `var_ram`, `var_disk`, `var_net`, `var_brg`, ...). On top of that, `var_vpn_user` / `var_vpn_pass` skip the VPN prompt and `JDOWN_BRANCH` picks the branch to install (default `proxmox_lxc`).
+**Without prompts.** The engine's usual variables work (`var_ctid`, `var_cpu`, `var_ram`, `var_disk`, `var_net`, `var_brg`, ...). On top of that, `var_vpn_type` (`wireguard`/`openvpn`), `var_wg_key` or `var_vpn_user` / `var_vpn_pass` skip the VPN prompts and `JDOWN_BRANCH` picks the branch to install (default `proxmox_lxc`).
+
+**WireGuard kernel module.** On the host, the script loads the `wireguard` module (and adds it to `/etc/modules-load.d/`), so gluetun can use the fast kernel implementation. Without it gluetun falls back to its slower userspace WireGuard.
 
 **Troubleshooting.** If Docker containers fail to start inside the LXC with a `permission denied` error from runc/sysctl, update the Proxmox host (`apt update && apt full-upgrade`). That's an AppArmor/LXC incompatibility fixed in newer `pve-container`/`lxc-pve` packages.
 
@@ -55,12 +57,29 @@ cp .env.example .env
 
 | Variable | Description |
 |---|---|
-| `OPENVPN_USER` | NordVPN OpenVPN username |
-| `OPENVPN_PASSWORD` | NordVPN OpenVPN password |
+| `VPN_TYPE` | `wireguard` (recommended) or `openvpn`. If it's missing, `openvpn` is used, so older `.env` files keep working |
+| `WIREGUARD_PRIVATE_KEY` | For `wireguard`: your NordVPN WireGuard (NordLynx) private key, see [The WireGuard private key](#the-wireguard-private-key) |
+| `OPENVPN_USER` | For `openvpn`: NordVPN service username (not your e-mail) |
+| `OPENVPN_PASSWORD` | For `openvpn`: NordVPN service password |
 | `GLUETUN_API_KEY` | API key for gluetun's control server, see [The gluetun API key](#the-gluetun-api-key) |
 | `DOWNLOADS_PATH` | Host path where JDownloader saves files |
 | `MOVIE_DESTINATION` | Host path where organized movies are placed |
 | `SERIES_DESTINATION` | Host path where organized series are placed |
+
+### The WireGuard private key
+
+WireGuard is the recommended VPN type. It has no login, so NordVPN can't throttle it (with OpenVPN, many reconnects or server switches in a short time end in `AUTH_FAILED` for a while), and it connects in about a second.
+
+NordVPN doesn't show the key in its dashboard, you fetch it once with an access token:
+
+1. Create a token at [my.nordaccount.com](https://my.nordaccount.com/) → NordVPN → *Access tokens* → *Generate new token*.
+2. Either run `config` (or `./config.sh`), select `WIREGUARD_PRIVATE_KEY` → *Get it from a NordVPN access token*, or fetch it yourself:
+
+```bash
+curl -s -H "Authorization: token:YOUR_TOKEN" https://api.nordvpn.com/v1/users/services/credentials | grep -o '"nordlynx_private_key":"[^"]*"'
+```
+
+The key is 44 characters long and ends in `=`. Put it in `.env` as `WIREGUARD_PRIVATE_KEY` and set `VPN_TYPE=wireguard`. You can revoke the token afterwards, the key keeps working. Treat the key like a password: anyone who has it can use your NordVPN account.
 
 ### The gluetun API key
 
@@ -192,7 +211,7 @@ sudo podman run --rm --volumes-from gluetun qmcgaw/gluetun:v3.41.3 update -endus
 sudo podman restart gluetun && sudo podman restart jdownloader firefox jbot
 ```
 
-`AUTH_FAILED` in the gluetun log right after many switches in a row means NordVPN is temporarily throttling logins for your account. Wait about 15 minutes without switching, and it works again.
+`AUTH_FAILED` in the gluetun log (OpenVPN only) right after many switches or restarts in a row means NordVPN is temporarily throttling logins for your account. Wait about 15 minutes without switching, and it works again. To avoid it for good, switch to WireGuard, which has no login: see [The WireGuard private key](#the-wireguard-private-key).
 
 ## 6. Browsing through VPN
 

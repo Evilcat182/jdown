@@ -28,8 +28,16 @@ var_tun="${var_tun:-yes}" # gluetun needs /dev/net/tun
 # Only exported variables reach the install through lxc-attach.
 export JDOWN_REPO="${JDOWN_REPO:-https://github.com/Evilcat182/jdown.git}"
 export JDOWN_BRANCH="${JDOWN_BRANCH:-proxmox_lxc}"
+export var_vpn_type="${var_vpn_type:-}"   # wireguard (default when asked) or openvpn
+export var_wg_key="${var_wg_key:-}"
 export var_vpn_user="${var_vpn_user:-}"
 export var_vpn_pass="${var_vpn_pass:-}"
+
+# WireGuard runs fastest with the host's kernel module (gluetun falls back to
+# its slower userspace implementation without it). Only on the Proxmox host.
+if command -v pveversion >/dev/null 2>&1 && modprobe wireguard 2>/dev/null; then
+  [[ -f /etc/modules-load.d/wireguard.conf ]] || echo wireguard >/etc/modules-load.d/wireguard.conf
+fi
 
 # The engine draws banners from its own repo, which has none for jdown.
 get_header() {

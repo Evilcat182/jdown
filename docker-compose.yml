@@ -11,9 +11,12 @@ services:
     environment:
       - VPN_SERVICE_PROVIDER=nordvpn
       - TZ=Europe/Berlin
-      - VPN_TYPE=openvpn
-      - OPENVPN_USER=${OPENVPN_USER}
-      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD}
+      # wireguard (NordLynx, recommended) or openvpn. Defaults to openvpn so an
+      # older .env without VPN_TYPE keeps working.
+      - VPN_TYPE=${VPN_TYPE:-openvpn}
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY:-}
+      - OPENVPN_USER=${OPENVPN_USER:-}
+      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD:-}
       - SERVER_COUNTRIES=Switzerland
       - SERVER_HOSTNAMES_NOT=*onion*
       # ── Built-in HTTP proxy (for mobile device proxy settings) ──────────────

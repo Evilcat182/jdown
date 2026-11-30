@@ -26,8 +26,10 @@ die()       { msg_error "$*"; exit 1; }
 
 # ── Variable descriptions ───────────────────────────────────────────────────
 declare -A DESC=(
-  [OPENVPN_USER]="NordVPN service username (NordVPN dashboard → Manual setup → Service credentials), not your e-mail."
-  [OPENVPN_PASSWORD]="NordVPN service password."
+  [VPN_TYPE]="wireguard (recommended: NordVPN can't throttle it, it has no login) or openvpn (service credentials)."
+  [WIREGUARD_PRIVATE_KEY]="Your NordVPN WireGuard (NordLynx) private key, 44 characters ending in =. Needed for VPN_TYPE=wireguard."
+  [OPENVPN_USER]="Only for VPN_TYPE=openvpn. NordVPN service username (NordVPN dashboard → Manual setup → Service credentials), not your e-mail."
+  [OPENVPN_PASSWORD]="Only for VPN_TYPE=openvpn. NordVPN service password."
   [GLUETUN_API_KEY]="Shared secret between gluetun and jbot. Letters and digits only. Changing it recreates the whole stack."
   [DOWNLOADS_PATH]="Folder where JDownloader saves downloads. In the LXC: /data/downloads (bind-mount a host folder there with pct set -mpX)."
   [MOVIE_DESTINATION]="Folder where organized movies are placed. In the LXC: /data/movies."
@@ -43,13 +45,37 @@ declare -A DESC=(
   [FF_OPEN_URL]="URL(s) Firefox opens on start, separated by |."
   [DEBUG]="Verbose debug logging of all containers."
 )
-SECRETS=" OPENVPN_PASSWORD GLUETUN_API_KEY PREMIUM_ACCOUNT_PASSWORD PLEX_TOKEN "
-REQUIRED=" OPENVPN_USER OPENVPN_PASSWORD GLUETUN_API_KEY DOWNLOADS_PATH MOVIE_DESTINATION SERIES_DESTINATION "
+SECRETS=" WIREGUARD_PRIVATE_KEY OPENVPN_PASSWORD GLUETUN_API_KEY PREMIUM_ACCOUNT_PASSWORD PLEX_TOKEN "
+REQUIRED=" GLUETUN_API_KEY DOWNLOADS_PATH MOVIE_DESTINATION SERIES_DESTINATION "
 # Changes to these need the whole stack recreated (gluetun shares its network)
-STACK_KEYS=" OPENVPN_USER OPENVPN_PASSWORD GLUETUN_API_KEY "
+STACK_KEYS=" VPN_TYPE WIREGUARD_PRIVATE_KEY OPENVPN_USER OPENVPN_PASSWORD GLUETUN_API_KEY "
+WG_KEY_RE='^[A-Za-z0-9+/]{43}=$'
+NORDVPN_CREDENTIALS_URL="${NORDVPN_CREDENTIALS_URL:-https://api.nordvpn.com/v1/users/services/credentials}"
 
 is_secret()   { [[ "$SECRETS" == *" $1 "* ]]; }
-is_required() { [[ "$REQUIRED" == *" $1 "* ]]; }
+vpn_type()    { local t="${VALUE[VPN_TYPE]:-openvpn}"; echo "${t,,}"; }  # compose default: openvpn
+is_required() {
+  [[ "$REQUIRED" == *" $1 "* ]] && return 0
+  case "$1" in
+    WIREGUARD_PRIVATE_KEY) [[ "$(vpn_type)" == "wireguard" ]] ;;
+    OPENVPN_USER | OPENVPN_PASSWORD) [[ "$(vpn_type)" == "openvpn" ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+# NordVPN access token on stdin → WireGuard private key on stdout.
+# The token goes to curl through a file descriptor, not the command line (ps).
+nordvpn_key_from_token() {
+  local token response key
+  IFS= read -r token || [[ -n "$token" ]] || return 1
+  token="${token//[[:space:]]/}"
+  [[ -n "$token" ]] || return 1
+  response="$(curl -fsS --max-time 20 -H @<(printf 'Authorization: token:%s\n' "$token") \
+    "$NORDVPN_CREDENTIALS_URL" 2>/dev/null)" || return 1
+  key="$(grep -o '"nordlynx_private_key"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"$response" | sed 's/.*"\([^"]*\)"$/\1/')"
+  [[ "$key" =~ $WG_KEY_RE ]] || return 1
+  printf '%s\n' "$key"
+}
 
 # ── Reading .env ────────────────────────────────────────────────────────────
 declare -A VALUE=() ORIGINAL=()
@@ -74,9 +100,12 @@ load_keys() {
         section="${line#"# ── "}"
         section="${section%% ─*}"
         section="${section%% (*}"
-      elif [[ "$line" =~ ^([A-Z_][A-Z0-9_]*)= ]]; then
+      elif [[ "$line" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]]; then
         key="${BASH_REMATCH[1]}"
-        KEYS+=("$key"); SECTION_OF[$key]="$section"; VALUE[$key]=""
+        KEYS+=("$key"); SECTION_OF[$key]="$section"
+        # Example defaults (e.g. VPN_TYPE=wireguard) only for a new .env: in an
+        # existing one a missing key means compose's default applies
+        if [[ -f "$ENV_FILE" ]]; then VALUE[$key]=""; else VALUE[$key]="$(strip_quotes "${BASH_REMATCH[2]}")"; fi
       fi
     done < "$EXAMPLE_FILE"
   fi
@@ -91,7 +120,10 @@ load_keys() {
       VALUE[$key]="$(strip_quotes "${BASH_REMATCH[2]}")"
     done < "$ENV_FILE"
   fi
-  for key in "${KEYS[@]}"; do ORIGINAL[$key]="${VALUE[$key]}"; done
+  # Without a .env everything with a value counts as a change to save
+  for key in "${KEYS[@]}"; do
+    if [[ -f "$ENV_FILE" ]]; then ORIGINAL[$key]="${VALUE[$key]}"; else ORIGINAL[$key]=""; fi
+  done
 }
 
 changed_keys() {
@@ -130,10 +162,14 @@ save_env() {
 # ── Dialog helpers ──────────────────────────────────────────────────────────
 preview() {   # value shown in the menu
   local key="$1" v="${VALUE[$1]}"
-  if [[ -z "$v" ]]; then
+  if [[ -z "$v" && "$key" == "VPN_TYPE" ]]; then
+    echo "(not set, openvpn is used)"
+  elif [[ -z "$v" ]]; then
     is_required "$key" && echo "(not set, required)" || echo "(not set)"
   elif is_secret "$key"; then
     echo "•••••••• (set)"
+  elif [[ "$key" == OPENVPN_USER && "$(vpn_type)" == "wireguard" ]]; then
+    echo "$v (unused with wireguard)"
   elif (( ${#v} > 38 )); then
     echo "${v:0:35}..."
   else
@@ -148,6 +184,16 @@ validate() {   # $1 key, $2 value → error text on stdout, empty if fine
   case "$key" in
     GLUETUN_API_KEY)
       [[ -z "$v" || "$v" =~ ^[A-Za-z0-9]+$ ]] || echo "Use letters and digits only." ;;
+    WIREGUARD_PRIVATE_KEY)
+      if [[ -n "$v" && ! "$v" =~ $WG_KEY_RE ]]; then
+        if [[ "$v" =~ ^[A-Za-z0-9]{40,}$ ]]; then
+          echo "This looks like an access token, not the key. Use \"Get it from a NordVPN access token\"."
+        else
+          echo "A WireGuard key has 44 characters and ends in =."
+        fi
+      fi ;;
+    VPN_TYPE)
+      [[ "$v" == "wireguard" || "$v" == "openvpn" ]] || echo "Use wireguard or openvpn." ;;
     DOWNLOADS_PATH | MOVIE_DESTINATION | SERIES_DESTINATION)
       [[ -z "$v" || "$v" == /* ]] || echo "Use an absolute path, starting with /." ;;
     PLEX_API_ROOT)
@@ -182,6 +228,7 @@ edit_secret() {
   items+=("set" "Enter a new value")
   [[ -n "${VALUE[$key]}" ]] && items+=("show" "Show the current value" "clear" "Remove the value")
   [[ "$key" == "GLUETUN_API_KEY" ]] && items+=("generate" "Generate a random key")
+  [[ "$key" == "WIREGUARD_PRIVATE_KEY" ]] && items=("token" "Get it from a NordVPN access token" "${items[@]}")
   choice="$(whiptail --backtitle "$BACKTITLE" --title "${key}" \
     --ok-button "Select" --cancel-button "Back" \
     --menu "\n${DESC[$key]:-}\n\nCurrently: $(preview "$key")" 18 72 4 "${items[@]}" \
@@ -201,7 +248,41 @@ edit_secret() {
       VALUE[$key]="" ;;
     generate)
       VALUE[$key]="$(openssl rand -hex 16 2>/dev/null || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" ;;
+    token)
+      fetch_wireguard_key ;;
   esac
+}
+
+fetch_wireguard_key() {
+  local token key
+  token="$(whiptail --backtitle "$BACKTITLE" --title "NORDVPN ACCESS TOKEN" \
+    --ok-button "Get key" --cancel-button "Back" \
+    --passwordbox "\nCreate an access token at my.nordaccount.com → NordVPN →\nAccess tokens (\"Generate new token\"), then paste it here.\n\nThe token is only used once to fetch your WireGuard key from\nNordVPN and is not saved." 15 72 \
+    3>&1 1>&2 2>&3)" || return 0
+  [[ -n "$token" ]] || return 0
+  if key="$(printf '%s\n' "$token" | nordvpn_key_from_token)"; then
+    VALUE[WIREGUARD_PRIVATE_KEY]="$key"
+    whiptail --backtitle "$BACKTITLE" --title "WIREGUARD KEY" --msgbox "\nGot your WireGuard key from NordVPN.\n\nYou can revoke the access token in your NordVPN account now." 11 66
+  else
+    whiptail --backtitle "$BACKTITLE" --title "NO KEY RECEIVED" --msgbox "\nNordVPN did not return a WireGuard key.\n\nCheck the token (it may be expired or revoked) and the network,\nthen try again." 12 68
+  fi
+}
+
+edit_vpn_type() {
+  local cur result wg=OFF ov=OFF
+  cur="$(vpn_type)"
+  [[ "$cur" == "wireguard" ]] && wg=ON || ov=ON
+  result="$(whiptail --backtitle "$BACKTITLE" --title "VPN_TYPE" \
+    --ok-button "Ok" --cancel-button "Back" \
+    --radiolist "\n${DESC[VPN_TYPE]}" 13 72 2 \
+    "wireguard" "WireGuard (NordLynx), needs WIREGUARD_PRIVATE_KEY" "$wg" \
+    "openvpn" "OpenVPN, needs OPENVPN_USER/OPENVPN_PASSWORD" "$ov" \
+    3>&1 1>&2 2>&3)" || return 0
+  VALUE[VPN_TYPE]="$result"
+  if [[ "$result" == "wireguard" && -z "${VALUE[WIREGUARD_PRIVATE_KEY]:-}" ]]; then
+    LAST_ITEM="WIREGUARD_PRIVATE_KEY"
+    edit_secret WIREGUARD_PRIVATE_KEY
+  fi
 }
 
 edit_debug() {
@@ -217,6 +298,7 @@ edit_debug() {
 edit_key() {
   case "$1" in
     DEBUG) edit_debug ;;
+    VPN_TYPE) edit_vpn_type ;;
     *) if is_secret "$1"; then edit_secret "$1"; else edit_text "$1"; fi ;;
   esac
 }
@@ -305,6 +387,11 @@ apply_changes() {
 }
 
 main() {
+  # Helper for the installer: `config.sh --nordvpn-key` reads a token on stdin
+  if [[ "${1:-}" == "--nordvpn-key" ]]; then
+    nordvpn_key_from_token
+    exit
+  fi
   [[ -f "$EXAMPLE_FILE" ]] || die "$EXAMPLE_FILE not found, run this from the jdown folder."
   command -v whiptail >/dev/null 2>&1 || die "whiptail is missing (apt install whiptail)."
   if [[ -e "$ENV_FILE" && ! -w "$ENV_FILE" ]] || [[ ! -e "$ENV_FILE" && ! -w "$APP_DIR" ]]; then
