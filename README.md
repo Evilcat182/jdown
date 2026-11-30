@@ -111,6 +111,8 @@ docker compose up -d
 
 Then open `http://HOST-IP:8080/settings` and enter your NordVPN service credentials (NordVPN dashboard → Manual setup → Service credentials) in the VPN section. Until then gluetun keeps the VPN stopped, and nothing goes out unprotected: gluetun's firewall blocks all traffic outside the tunnel.
 
+jbot's web UI is available right away. JDownloader needs the VPN to finish its first start (it downloads its own files then), so the dashboard shows a notice and jbot sets JDownloader up as soon as it is ready.
+
 Stop everything:
 
 ```bash

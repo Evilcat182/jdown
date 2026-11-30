@@ -63,13 +63,13 @@ def jdown_is_ready() -> bool:
     return res.status_code == 200
 
 
-def jdown_wait_ready(timeout_seconds: int | None = None) -> bool:
+def jdown_wait_ready(timeout_seconds: int | None = None, quiet: bool = False) -> bool:
     if timeout_seconds is None:
         timeout_seconds = config.get_config("wait_timeout_seconds")
     start = time.time()
     while not jdown_is_ready():
         if time.time() - start > timeout_seconds:
-            log("Timeout while waiting for JDownloader to become ready", PREFIX, "error")
+            log("Timeout while waiting for JDownloader to become ready", PREFIX, "debug" if quiet else "error")
             return False
         time.sleep(1)
     return True

@@ -159,6 +159,29 @@ def startup():
         remember_downloads("RUNNING")
 
 
+LOGIN_POLL_INTERVAL = 10
+
+
+def login_loop(stop):
+    """Until JDownloader is ready and run() takes over: only keep gluetun on
+    the saved VPN login (or stopped without one). JDownloader may need the VPN
+    to finish its first start, so this must not wait for it."""
+    if not gluetun_is_configured():
+        return
+    startup_done = False
+    while not stop.is_set():
+        if switch_lock.acquire(blocking=False):  # a login/server change from the UI runs
+            try:
+                if gluetun_get_credentials() is not None:
+                    enforce_credentials(startup=not startup_done)
+                    startup_done = True
+            except Exception as exc:
+                log(f"Unexpected error: {exc}", PREFIX, "error")
+            finally:
+                switch_lock.release()
+        stop.wait(LOGIN_POLL_INTERVAL)
+
+
 def run():
     if not gluetun_is_configured():
         log("GLUETUN_API_KEY not set, VPN server selection disabled", PREFIX, "warning")

@@ -36,6 +36,16 @@ def settings():
     return render_template("settings.html")
 
 
+@app.route("/api/health")
+def api_health():
+    from core.state import jdownloader_ready
+    from core.vpn_switch import credentials_configured
+    return jsonify({
+        "jdownloader_ready": jdownloader_ready.is_set(),
+        "vpn_login": credentials_configured(),
+    })
+
+
 @app.route("/api/status")
 def api_status():
     return jsonify(config.get_state())
