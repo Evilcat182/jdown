@@ -24,10 +24,18 @@ var_ram="${var_ram:-4096}"
 var_disk="${var_disk:-20}"
 var_unprivileged="${var_unprivileged:-1}"
 var_tun="${var_tun:-yes}" # gluetun needs /dev/net/tun
+# SMB shares are mounted in userspace (rclone/FUSE): NFS/CIFS kernel mounts are
+# impossible in an unprivileged LXC, whatever var_mount_fs allows
+var_fuse="${var_fuse:-yes}"
 
 # Only exported variables reach the install through lxc-attach.
 export JDOWN_REPO="${JDOWN_REPO:-https://github.com/Evilcat182/jdown.git}"
 export JDOWN_BRANCH="${JDOWN_BRANCH:-proxmox_lxc}"
+# Storage: unset = ask, "" = local folder, //server/share[/folder] = SMB share
+for _v in var_downloads_share var_movies_share var_series_share var_smb_user var_smb_pass var_smb_domain; do
+  [[ -n "${!_v+x}" ]] && export "${_v?}"
+done
+unset _v
 export var_vpn_type="${var_vpn_type:-}"   # wireguard (default when asked) or openvpn
 export var_wg_key="${var_wg_key:-}"
 export var_vpn_user="${var_vpn_user:-}"
@@ -71,6 +79,10 @@ update_deb_based() {
   cd /opt/jdown || exit 1
   $STD git pull --ff-only
   ln -sf /opt/jdown/config.sh /usr/local/bin/config
+  # SMB share support (shares.sh): rclone, fuse3 and the systemd unit
+  command -v rclone >/dev/null 2>&1 && command -v fusermount3 >/dev/null 2>&1 || $STD apt install -y rclone fuse3
+  install -m 644 /opt/jdown/proxmox/jdown-share@.service /etc/systemd/system/
+  systemctl daemon-reload
   # jbot (uid 1000) writes the premium account / archive passwords to .env
   [[ -f /opt/jdown/.env ]] && chown 1000:1000 /opt/jdown/.env
   msg_ok "Updated ${APP} to $(git rev-parse --short HEAD)"

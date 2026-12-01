@@ -35,7 +35,8 @@ setup_deb_based() {
   fi
 
   msg_info "Installing Dependencies"
-  $STD apt install -y git openssl
+  # rclone + fuse3: SMB shares mounted in userspace (works unprivileged)
+  $STD apt install -y git openssl rclone fuse3
   msg_ok "Installed Dependencies"
 
   setup_docker
@@ -46,6 +47,9 @@ setup_deb_based() {
 
   # `config` opens the settings TUI (edits .env and applies it)
   ln -sf "$APP_DIR/config.sh" /usr/local/bin/config
+  # One systemd unit per SMB share, mounted before Docker starts (shares.sh)
+  install -m 644 "$APP_DIR/proxmox/jdown-share@.service" /etc/systemd/system/
+  systemctl daemon-reload
 
   # ── VPN: WireGuard (default, no login throttling) or OpenVPN ─────────────
   vpn_type="${var_vpn_type:-}"
@@ -93,6 +97,44 @@ setup_deb_based() {
     fi
   fi
 
+  # ── Storage: local folders (default) or SMB shares ──────────────────────
+  # NFS/CIFS kernel mounts are impossible in an unprivileged LXC, SMB shares
+  # are mounted in userspace with rclone instead (needs FUSE on the LXC).
+  declare -A share=()
+  declare -A local_hint=(["downloads"]="local recommended" ["movies"]="" ["series"]="")
+  for target in downloads movies series; do
+    var="var_${target}_share"
+    value="${!var-__ask__}"
+    while true; do
+      if [[ "$value" == "__ask__" ]]; then
+        read -r -p "${TAB3}${target^}: SMB share (//server/share[/folder]) or empty for a local folder${local_hint[$target]:+ (${local_hint[$target]})}: " value || value=""
+      fi
+      value="${value//\\//}"   # accept \\server\share too
+      if [[ -z "$value" || "$value" =~ ^//[^/[:space:]]+/[^/[:space:]]+(/.*)?$ ]]; then
+        break
+      fi
+      msg_error "Use //server/share or //server/share/folder"
+      value="__ask__"
+    done
+    share[$target]="$value"
+  done
+  smb_user="${var_smb_user:-}"; smb_pass="${var_smb_pass:-}"; smb_domain="${var_smb_domain:-}"
+  if [[ -n "${share[downloads]}${share[movies]}${share[series]}" ]]; then
+    if [[ ! -c /dev/fuse ]]; then
+      msg_warn "/dev/fuse is missing, the shares can't be mounted until FUSE is enabled for this LXC"
+    fi
+    [[ -n "${var_smb_user+x}" ]] || read -r -p "${TAB3}SMB username (empty = guest): " smb_user || true
+    if [[ -n "$smb_user" && -z "${var_smb_pass+x}" ]]; then
+      read -r -s -p "${TAB3}SMB password: " smb_pass || true
+      echo
+    fi
+    [[ -n "${var_smb_domain+x}" ]] || read -r -p "${TAB3}SMB domain/workgroup (usually empty): " smb_domain || true
+    if [[ "$smb_user$smb_pass$smb_domain" == *"'"* ]]; then
+      msg_error "SMB credentials must not contain a single quote (')"
+      exit 1
+    fi
+  fi
+
   msg_info "Configuring jdown"
   for d in downloads movies series; do
     mkdir -p "$DATA_DIR/$d"
@@ -109,7 +151,13 @@ setup_deb_based() {
   set_env DOWNLOADS_PATH "$DATA_DIR/downloads"
   set_env MOVIE_DESTINATION "$DATA_DIR/movies"
   set_env SERIES_DESTINATION "$DATA_DIR/series"
-  unset vpn_pass wg_key
+  set_env DOWNLOADS_SHARE "${share[downloads]}"
+  set_env MOVIES_SHARE "${share[movies]}"
+  set_env SERIES_SHARE "${share[series]}"
+  set_env SMB_USER "$smb_user"
+  set_env SMB_PASSWORD "$smb_pass"
+  set_env SMB_DOMAIN "$smb_domain"
+  unset vpn_pass wg_key smb_pass
   # jbot (uid 1000) writes the premium account / archive passwords to .env
   chown 1000:1000 "$APP_DIR/.env"
   msg_ok "Configured jdown"
@@ -119,6 +167,15 @@ setup_deb_based() {
   $STD docker compose pull --ignore-buildable
   $STD docker compose build
   msg_ok "Images ready"
+
+  if [[ -n "${share[downloads]}${share[movies]}${share[series]}" ]]; then
+    msg_info "Mounting SMB shares"
+    if $STD "$APP_DIR/shares.sh" apply; then
+      msg_ok "Mounted SMB shares"
+    else
+      msg_warn "Not all SMB shares could be mounted, writes to them fail until fixed. Check: $APP_DIR/shares.sh status"
+    fi
+  fi
 
   msg_info "Starting jdown"
   $STD docker compose up -d

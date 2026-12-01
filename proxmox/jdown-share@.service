@@ -1,0 +1,17 @@
+[Unit]
+Description=jdown SMB share %i (rclone, userspace)
+Documentation=file:///opt/jdown/shares.sh
+After=network-online.target
+Wants=network-online.target
+# Mounted before Docker starts, so the containers see the share, not the empty folder
+Before=docker.service
+
+[Service]
+Type=notify
+ExecStart=/opt/jdown/shares.sh run %i
+ExecStop=/opt/jdown/shares.sh stop %i
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

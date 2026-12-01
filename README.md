@@ -25,6 +25,13 @@ The scripts live in [`proxmox/ct/jdown.sh`](proxmox/ct/jdown.sh) (runs on the ho
 - Premium account and archive passwords: jbot's web UI → *Settings* → *JDownloader*. They are stored in `.env` too, jbot writes them there.
 - Update: run `update` in the container (OS packages, git pull, pull images, rebuild jbot, recreate the stack).
 
+**SMB shares.** Each of the three folders can be a local folder (default) or an SMB share. The installer asks for each (`//server/share` or `//server/share/folder`, empty = local) and for the SMB login; later you change them with `config` (`DOWNLOADS_SHARE`, `MOVIES_SHARE`, `SERIES_SHARE`, `SMB_USER`, `SMB_PASSWORD`, `SMB_DOMAIN`). The shares are mounted **inside the LXC**, nothing is mounted on the Proxmox host:
+
+- The kernel doesn't allow NFS or SMB/CIFS mounts in an unprivileged container (the *Mount filesystems: nfs, cifs* option of the installer can't change that), so `shares.sh` mounts them in userspace with rclone over FUSE. The installer enables FUSE for the container by default. For an existing container, enable it on the host: `pct set <CTID> -features nesting=1,keyctl=1,fuse=1` and restart it. NFS is not supported.
+- One systemd unit per share (`jdown-share@movies` etc.) mounts it before Docker starts. `shares.sh status` shows what is mounted; `config` remounts and restarts the stack when you change a share.
+- If a share isn't mounted, its folder is read-only for the stack, so downloads/organizing fail visibly instead of filling the container's disk.
+- Keep downloads local if you can: JDownloader writes files in many small pieces, which over SMB/FUSE all go through a local cache first (`/var/cache/jdown-rclone`). The finished movies and series are copied in one go, which works well on a share.
+
 **Host directories (bind mounts).** Downloads and organized media go to `/data/downloads`, `/data/movies` and `/data/series` in the container. To keep them on host storage (e.g. for Plex), add bind mounts on the host and restart the container:
 
 ```bash
@@ -38,7 +45,7 @@ All containers in the stack write as uid 1000, which is uid **101000** on the ho
 chown -R 101000:101000 /tank/media/movies /tank/media/series
 ```
 
-**Without prompts.** The engine's usual variables work (`var_ctid`, `var_cpu`, `var_ram`, `var_disk`, `var_net`, `var_brg`, ...). On top of that, `var_vpn_type` (`wireguard`/`openvpn`), `var_wg_key` or `var_vpn_user` / `var_vpn_pass` skip the VPN prompts and `JDOWN_BRANCH` picks the branch to install (default `proxmox_lxc`).
+**Without prompts.** The engine's usual variables work (`var_ctid`, `var_cpu`, `var_ram`, `var_disk`, `var_net`, `var_brg`, ...). On top of that, `var_vpn_type` (`wireguard`/`openvpn`), `var_wg_key` or `var_vpn_user` / `var_vpn_pass` skip the VPN prompts, `var_downloads_share` / `var_movies_share` / `var_series_share` (empty = local) and `var_smb_user` / `var_smb_pass` / `var_smb_domain` skip the storage prompts, and `JDOWN_BRANCH` picks the branch to install (default `proxmox_lxc`).
 
 **WireGuard kernel module.** On the host, the script loads the `wireguard` module (and adds it to `/etc/modules-load.d/`), so gluetun can use the fast kernel implementation. Without it gluetun falls back to its slower userspace WireGuard.
 
@@ -66,6 +73,7 @@ cp .env.example .env
 | `DOWNLOADS_PATH` | Host path where JDownloader saves files |
 | `MOVIE_DESTINATION` | Host path where organized movies are placed |
 | `SERIES_DESTINATION` | Host path where organized series are placed |
+| `DOWNLOADS_SHARE` / `MOVIES_SHARE` / `SERIES_SHARE` | Optional: mount the path from an SMB share (`//server/share[/folder]`) instead of a local folder, with `SMB_USER`, `SMB_PASSWORD`, `SMB_DOMAIN`. Only in the Proxmox LXC (mounted by `shares.sh`), see [SMB shares](#proxmox-lxc-one-liner) |
 
 ### The WireGuard private key
 

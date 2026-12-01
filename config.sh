@@ -31,16 +31,25 @@ declare -A DESC=(
   [OPENVPN_USER]="Only for VPN_TYPE=openvpn. NordVPN service username (NordVPN dashboard → Manual setup → Service credentials), not your e-mail."
   [OPENVPN_PASSWORD]="Only for VPN_TYPE=openvpn. NordVPN service password."
   [GLUETUN_API_KEY]="Shared secret between gluetun and jbot. Letters and digits only. Changing it recreates the whole stack."
-  [DOWNLOADS_PATH]="Folder where JDownloader saves downloads. In the LXC: /data/downloads (bind-mount a host folder there with pct set -mpX)."
-  [MOVIE_DESTINATION]="Folder where organized movies are placed. In the LXC: /data/movies."
-  [SERIES_DESTINATION]="Folder where organized series are placed. In the LXC: /data/series."
+  [DOWNLOADS_PATH]="Folder where JDownloader saves downloads. In the LXC: /data/downloads. Local, or an SMB share mounted there (DOWNLOADS_SHARE)."
+  [MOVIE_DESTINATION]="Folder where organized movies are placed. In the LXC: /data/movies. Local, or an SMB share mounted there (MOVIES_SHARE)."
+  [SERIES_DESTINATION]="Folder where organized series are placed. In the LXC: /data/series. Local, or an SMB share mounted there (SERIES_SHARE)."
+  [DOWNLOADS_SHARE]="SMB share mounted at DOWNLOADS_PATH: //server/share or //server/share/folder. Empty = local folder (recommended: JDownloader writes in pieces, over SMB everything goes through a local cache first)."
+  [MOVIES_SHARE]="SMB share mounted at MOVIE_DESTINATION: //server/share or //server/share/folder. Empty = local folder."
+  [SERIES_SHARE]="SMB share mounted at SERIES_DESTINATION: //server/share or //server/share/folder. Empty = local folder."
+  [SMB_USER]="Username for the SMB shares. Empty = guest."
+  [SMB_PASSWORD]="Password for the SMB shares."
+  [SMB_DOMAIN]="Windows domain / workgroup of the SMB user. Usually empty."
   [FF_OPEN_URL]="URL(s) Firefox opens on start, separated by |."
   [DEBUG]="Verbose debug logging of all containers."
 )
-SECRETS=" WIREGUARD_PRIVATE_KEY OPENVPN_PASSWORD GLUETUN_API_KEY "
+SECRETS=" WIREGUARD_PRIVATE_KEY OPENVPN_PASSWORD GLUETUN_API_KEY SMB_PASSWORD "
 REQUIRED=" GLUETUN_API_KEY DOWNLOADS_PATH MOVIE_DESTINATION SERIES_DESTINATION "
 # Changes to these need the whole stack recreated (gluetun shares its network)
 STACK_KEYS=" VPN_TYPE WIREGUARD_PRIVATE_KEY OPENVPN_USER OPENVPN_PASSWORD GLUETUN_API_KEY "
+# Changes to these remount the shares (shares.sh), which needs the stack stopped
+SHARE_KEYS=" DOWNLOADS_PATH MOVIE_DESTINATION SERIES_DESTINATION DOWNLOADS_SHARE MOVIES_SHARE SERIES_SHARE SMB_USER SMB_PASSWORD SMB_DOMAIN "
+SHARE_RE='^//[^/[:space:]]+/[^/[:space:]]+(/.*)?$'
 WG_KEY_RE='^[A-Za-z0-9+/]{43}=$'
 NORDVPN_CREDENTIALS_URL="${NORDVPN_CREDENTIALS_URL:-https://api.nordvpn.com/v1/users/services/credentials}"
 
@@ -221,6 +230,8 @@ validate() {   # $1 key, $2 value → error text on stdout, empty if fine
       fi ;;
     VPN_TYPE)
       [[ "$v" == "wireguard" || "$v" == "openvpn" ]] || echo "Use wireguard or openvpn." ;;
+    DOWNLOADS_SHARE | MOVIES_SHARE | SERIES_SHARE)
+      [[ -z "$v" || "$v" =~ $SHARE_RE ]] || echo "Use //server/share or //server/share/folder (forward slashes)." ;;
     DOWNLOADS_PATH | MOVIE_DESTINATION | SERIES_DESTINATION)
       [[ -z "$v" || "$v" == /* ]] || echo "Use an absolute path, starting with /." ;;
     PLEX_API_ROOT)
@@ -372,10 +383,17 @@ check_required() {
     --yesno "\nThe stack won't work without:\n\n$(printf '  %s\n' "${missing[@]}")\nSave anyway?" 18 60
 }
 
+share_key_of() {
+  case "$1" in
+    DOWNLOADS_PATH) echo DOWNLOADS_SHARE ;; MOVIE_DESTINATION) echo MOVIES_SHARE ;; SERIES_DESTINATION) echo SERIES_SHARE ;;
+  esac
+}
+
 ensure_dirs() {
   local key dir
   for key in DOWNLOADS_PATH MOVIE_DESTINATION SERIES_DESTINATION; do
     dir="${VALUE[$key]:-}"
+    [[ -n "${VALUE[$(share_key_of "$key")]:-}" ]] && continue  # a share, shares.sh creates the mountpoint
     [[ -z "$dir" || -d "$dir" ]] && continue
     if whiptail --backtitle "$BACKTITLE" --title "FOLDER MISSING" \
       --yesno "\n$dir ($key) does not exist.\n\nCreate it (owned by uid 1000, used by the containers)?" 12 66; then
@@ -385,9 +403,12 @@ ensure_dirs() {
 }
 
 apply_changes() {
-  local changed recreate_all=0 key
+  local changed recreate_all=0 remount=0 key
   changed="$(changed_keys)"
-  for key in $changed; do [[ "$STACK_KEYS" == *" $key "* ]] && recreate_all=1; done
+  for key in $changed; do
+    [[ "$STACK_KEYS" == *" $key "* ]] && recreate_all=1
+    [[ "$SHARE_KEYS" == *" $key "* ]] && { remount=1; recreate_all=1; }
+  done
 
   clear
   save_env
@@ -399,14 +420,19 @@ apply_changes() {
     return
   fi
   if ! whiptail --backtitle "$BACKTITLE" --title "APPLY CHANGES" \
-    --yesno "\nRecreate the containers now so the changes take effect?\n\n$( ((recreate_all)) && echo 'The VPN settings changed: the whole stack is restarted, running downloads are interrupted.' || echo 'Only containers whose settings changed are recreated.')" 13 66; then
+    --yesno "\nRecreate the containers now so the changes take effect?\n\n$( ((recreate_all)) && echo 'VPN, path or share settings changed: the whole stack is restarted, running downloads are interrupted.' || echo 'Only containers whose settings changed are recreated.')" 13 66; then
     msg_info "Not applied. Apply later with: cd ${APP_DIR} && docker compose up -d"
     return
   fi
   cd "$APP_DIR"
   if ((recreate_all)); then
     msg_info "Recreating the whole stack"
-    docker compose down && docker compose up -d
+    docker compose down
+    if ((remount)); then
+      msg_info "Mounting the shares"
+      "$APP_DIR/shares.sh" apply || msg_warn "Not all shares are mounted, see above. Writes to an unmounted share fail until it is fixed."
+    fi
+    docker compose up -d
   else
     msg_info "Recreating changed containers"
     docker compose up -d
