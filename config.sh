@@ -175,8 +175,15 @@ save_env() {
     { print }
     END { for (i = 1; i <= cnt; i++) if (!(order[i] in seen)) print order[i] "='\''" val[order[i]] "'\''" }
   ' "$ENV_FILE" "${args[@]}" > "$tmp"
-  chmod 600 "$tmp"
-  mv "$tmp" "$ENV_FILE"
+  # Write in place (same inode): jbot has .env bind-mounted as a single file
+  # and would keep seeing the old one if it were replaced.
+  cat "$tmp" > "$ENV_FILE"
+  rm -f "$tmp"
+  chmod 600 "$ENV_FILE"
+  # jbot (uid 1000) edits the premium account / archive passwords in .env
+  if [[ $EUID -eq 0 && "$(stat -c %u "$ENV_FILE")" == "0" ]]; then
+    chown 1000:1000 "$ENV_FILE"
+  fi
 }
 
 # ── Dialog helpers ──────────────────────────────────────────────────────────

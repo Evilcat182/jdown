@@ -71,6 +71,8 @@ update_deb_based() {
   cd /opt/jdown || exit 1
   $STD git pull --ff-only
   ln -sf /opt/jdown/config.sh /usr/local/bin/config
+  # jbot (uid 1000) writes the premium account / archive passwords to .env
+  [[ -f /opt/jdown/.env ]] && chown 1000:1000 /opt/jdown/.env
   msg_ok "Updated ${APP} to $(git rev-parse --short HEAD)"
 
   msg_info "Pulling images and rebuilding jbot"

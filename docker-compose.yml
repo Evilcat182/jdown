@@ -106,7 +106,11 @@ services:
       - API_BASE_URL=http://gluetun:3128
       - DEBUG=${DEBUG}
       - TZ=Europe/Berlin
-      # Premium account and archive passwords are set in jbot's web UI
+      # Also edited in jbot's web UI, which writes them back to .env (mounted below)
+      - EXTRACTION_PASSWORDS=${EXTRACTION_PASSWORDS:-}
+      - PREMIUM_ACCOUNT_HOSTER=${PREMIUM_ACCOUNT_HOSTER:-}
+      - PREMIUM_ACCOUNT_USERNAME=${PREMIUM_ACCOUNT_USERNAME:-}
+      - PREMIUM_ACCOUNT_PASSWORD=${PREMIUM_ACCOUNT_PASSWORD:-}
       - PLEX_API_ROOT=${PLEX_API_ROOT}
       - PLEX_TOKEN=${PLEX_TOKEN}
       - PLEX_MOVIE_LIB_NAME=${PLEX_MOVIE_LIB_NAME}
@@ -115,6 +119,9 @@ services:
       - GLUETUN_API_KEY=${GLUETUN_API_KEY}
     volumes:
       - jdown_config_jbot:/config:Z,rw
+      # The web UI reads/writes the premium account and archive passwords here.
+      # jbot runs as uid 1000, so .env must be writable by it (chown 1000 .env).
+      - ./.env:/stack/.env:z,rw
       - jdown_config_gluetun:/gluetun:z,ro   # read servers.json for the VPN server picker
       - ${DOWNLOADS_PATH:-jdown_downloads}:/output:z,rw
       - ${MOVIE_DESTINATION:-jdown_movies}:/data/movies:z,rw

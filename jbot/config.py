@@ -1,6 +1,7 @@
 from pathlib import Path
 import threading
 from core.logger import log
+from core import envfile
 import json
 import os
 
@@ -77,12 +78,13 @@ _SCHEMA = {
     "gluetun_servers_file":     {"default": "/gluetun/servers.json",  "env": "GLUETUN_SERVERS_FILE",     "type": str,  "ui": False},
     "api_base_url":             {"default": "http://gluetun:3128", "env": "API_BASE_URL",             "type": str,  "ui": False},
     "debug":                    {"default": False,                 "env": "DEBUG",                    "type": bool, "ui": False},
-    # Set in the web UI. "seed": the env var only fills the value when jbot.json
-    # doesn't have it yet (migration from .env), the saved value wins after that.
-    "extraction_passwords":     {"default": "",                    "env": "EXTRACTION_PASSWORDS",     "type": str,  "ui": True, "seed": True},
-    "premium_account_hoster":   {"default": "",                    "env": "PREMIUM_ACCOUNT_HOSTER",   "type": str,  "ui": True, "seed": True},
-    "premium_account_username": {"default": "",                    "env": "PREMIUM_ACCOUNT_USERNAME", "type": str,  "ui": True, "seed": True},
-    "premium_account_password": {"default": "",                    "env": "PREMIUM_ACCOUNT_PASSWORD", "type": str,  "ui": True, "seed": True},
+    # "envfile": stored in the stack's .env (mounted at STACK_ENV_FILE) and edited
+    # in the web UI, which writes them back there. Without the mount they fall
+    # back to the env var (only if jbot.json doesn't have the key) and jbot.json.
+    "extraction_passwords":     {"default": "",                    "env": "EXTRACTION_PASSWORDS",     "type": str,  "ui": True, "envfile": True},
+    "premium_account_hoster":   {"default": "",                    "env": "PREMIUM_ACCOUNT_HOSTER",   "type": str,  "ui": True, "envfile": True},
+    "premium_account_username": {"default": "",                    "env": "PREMIUM_ACCOUNT_USERNAME", "type": str,  "ui": True, "envfile": True},
+    "premium_account_password": {"default": "",                    "env": "PREMIUM_ACCOUNT_PASSWORD", "type": str,  "ui": True, "envfile": True},
     "request_timeout_seconds":  {"default": 10,                    "env": "REQUEST_TIMEOUT_SECONDS",  "type": int,  "ui": False},
     "wait_timeout_seconds":     {"default": 120,                   "env": "WAIT_TIMEOUT_SECONDS",     "type": int, "ui": False},
 }
@@ -95,8 +97,31 @@ for key, val in _SCHEMA.items():
 # The live config values
 _store: dict = {}
 
+STACK_ENV_FILE = os.getenv("STACK_ENV_FILE", "/stack/.env")
+_ENVFILE_KEYS = [k for k, v in _SCHEMA.items() if v.get("envfile")]
+_ENVFILE_HINT = "jbot runs as uid 1000, make it the owner: chown 1000:1000 .env"
+
+
+def _envfile_mounted() -> bool:
+    return os.path.isfile(STACK_ENV_FILE)
+
+
+def _envfile_refresh() -> bool:
+    """Take the envfile keys from .env. Returns False if it can't be read."""
+    data = envfile.read(STACK_ENV_FILE) if _envfile_mounted() else None
+    if data is None:
+        return False
+    for key in _ENVFILE_KEYS:
+        _store[key] = data.get(_SCHEMA[key]["env"], "")
+    return True
+
+
 def _save():
-    json_data = json.dumps(_store,indent=2)
+    data = dict(_store)
+    if _envfile_mounted() and envfile.read(STACK_ENV_FILE) is not None:
+        for key in _ENVFILE_KEYS:  # their home is .env
+            data.pop(key, None)
+    json_data = json.dumps(data, indent=2)
     _path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = _path.parent / f"_{_path.name}"
     tmp_path.write_text(json_data)
@@ -163,8 +188,8 @@ for key in _SCHEMA.keys():
 for key, val in _SCHEMA.items():
     if val.get("env") is not None:
         env = os.getenv(val.get("env"))
-        if val.get("seed") and (key in file_data or not env):
-            continue  # web UI setting: env only seeds a value jbot.json doesn't have
+        if val.get("envfile") and (key in file_data or not env):
+            continue  # fallback mode: env only seeds a value jbot.json doesn't have
         if env is not None:
             try:
                 newval = _convert_type(key,env)
@@ -174,6 +199,24 @@ for key, val in _SCHEMA.items():
             if _store.get(key) != newval:
                 log(f"Config '{key}' overwritten by env var to '{newval}'",_PREFIX, "debug")
                 _store[key] = newval
+
+# Values that live in the stack's .env
+if _envfile_mounted():
+    current = envfile.read(STACK_ENV_FILE)
+    if current is None:
+        log(f"Cannot read {STACK_ENV_FILE}, premium account and archive passwords "
+            f"can't be edited in the web UI. {_ENVFILE_HINT}", _PREFIX, "warning")
+    else:
+        # Migration: values jbot kept itself but .env doesn't have yet go to .env once
+        missing = {_SCHEMA[k]["env"]: _store[k] for k in _ENVFILE_KEYS
+                   if _SCHEMA[k]["env"] not in current and _store.get(k)}
+        if missing:
+            try:
+                envfile.write(STACK_ENV_FILE, missing)
+                log(f"Moved {', '.join(missing)} into .env", _PREFIX)
+            except (OSError, ValueError) as exc:
+                log(f"Could not write {STACK_ENV_FILE}: {exc}. {_ENVFILE_HINT}", _PREFIX, "warning")
+        _envfile_refresh()
 
 # sync events to final val
 for key, val in _EVENTS.items():
@@ -195,6 +238,7 @@ def get_state():
     return result
 
 def get_ui_values() -> dict:
+    _envfile_refresh()  # pick up hand edits of .env
     result = {}
     for key,val in _SCHEMA.items():
         if val.get("ui"):
@@ -206,6 +250,11 @@ def set_config(key: str, value, save=True):
     if key not in _SCHEMA:
         raise KeyError(key)
     conv_val = _convert_type(key,value)
+    if _SCHEMA[key].get("envfile") and _envfile_mounted() and _store.get(key) != conv_val:
+        try:
+            envfile.write(STACK_ENV_FILE, {_SCHEMA[key]["env"]: conv_val})
+        except OSError as exc:
+            raise ValueError(f"cannot write .env ({exc.strerror}). {_ENVFILE_HINT}") from exc
     _store[key] = conv_val
     _apply_to_event(key, conv_val)
     if save:

@@ -110,6 +110,8 @@ setup_deb_based() {
   set_env MOVIE_DESTINATION "$DATA_DIR/movies"
   set_env SERIES_DESTINATION "$DATA_DIR/series"
   unset vpn_pass wg_key
+  # jbot (uid 1000) writes the premium account / archive passwords to .env
+  chown 1000:1000 "$APP_DIR/.env"
   msg_ok "Configured jdown"
 
   msg_info "Pulling images and building jbot (Patience)"
