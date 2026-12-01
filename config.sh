@@ -63,18 +63,41 @@ is_required() {
   esac
 }
 
-# NordVPN access token on stdin → WireGuard private key on stdout.
-# The token goes to curl through a file descriptor, not the command line (ps).
+# NordVPN access token on stdin → WireGuard private key on stdout, or the
+# reason on stderr. NordVPN wants basic auth with the user "token" (the old
+# "Authorization: token:..." header is rejected now). The token reaches curl
+# through a config file descriptor, so it never shows up in ps.
 nordvpn_key_from_token() {
-  local token response key
-  IFS= read -r token || [[ -n "$token" ]] || return 1
+  local token response code body key message
+  IFS= read -r token || [[ -n "$token" ]] || true
   token="${token//[[:space:]]/}"
-  [[ -n "$token" ]] || return 1
-  response="$(curl -fsS --max-time 20 -H @<(printf 'Authorization: token:%s\n' "$token") \
-    "$NORDVPN_CREDENTIALS_URL" 2>/dev/null)" || return 1
-  key="$(grep -o '"nordlynx_private_key"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"$response" | sed 's/.*"\([^"]*\)"$/\1/')"
-  [[ "$key" =~ $WG_KEY_RE ]] || return 1
-  printf '%s\n' "$key"
+  if [[ -z "$token" ]]; then
+    echo "No token given." >&2; return 1
+  fi
+  if [[ ! "$token" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    echo "That doesn't look like a NordVPN access token (letters and digits only)." >&2; return 1
+  fi
+  if ! response="$(curl -sS --max-time 20 -K <(printf 'user = "token:%s"\n' "$token") \
+      -w '\n%{http_code}' "$NORDVPN_CREDENTIALS_URL" 2>&1)"; then
+    response="${response%$'\n'*}"   # drop the "000" status line, keep curl's error
+    echo "Could not reach NordVPN: ${response#curl: }" >&2; return 1
+  fi
+  code="${response##*$'\n'}"
+  body="${response%$'\n'*}"
+  key="$(grep -o '"nordlynx_private_key"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"$body" | sed 's/.*"\([^"]*\)"$/\1/' || true)"
+  if [[ "$code" == "200" && "$key" =~ $WG_KEY_RE ]]; then
+    printf '%s\n' "$key"
+    return 0
+  fi
+  message="$(grep -o '"message"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"$body" | sed 's/.*"\([^"]*\)"$/\1/' || true)"
+  if [[ "$code" == "401" ]]; then
+    echo "NordVPN rejected the token (${message:-Unauthorized}). It may be expired or revoked, create a new one." >&2
+  elif [[ "$code" == "200" ]]; then
+    echo "NordVPN answered, but without a WireGuard key." >&2
+  else
+    echo "NordVPN answered HTTP ${code}${message:+: $message}." >&2
+  fi
+  return 1
 }
 
 # ── Reading .env ────────────────────────────────────────────────────────────
@@ -260,12 +283,16 @@ fetch_wireguard_key() {
     --passwordbox "\nCreate an access token at my.nordaccount.com → NordVPN →\nAccess tokens (\"Generate new token\"), then paste it here.\n\nThe token is only used once to fetch your WireGuard key from\nNordVPN and is not saved." 15 72 \
     3>&1 1>&2 2>&3)" || return 0
   [[ -n "$token" ]] || return 0
-  if key="$(printf '%s\n' "$token" | nordvpn_key_from_token)"; then
+  local errfile reason
+  errfile="$(mktemp)"
+  if key="$(printf '%s\n' "$token" | nordvpn_key_from_token 2>"$errfile")"; then
     VALUE[WIREGUARD_PRIVATE_KEY]="$key"
     whiptail --backtitle "$BACKTITLE" --title "WIREGUARD KEY" --msgbox "\nGot your WireGuard key from NordVPN.\n\nYou can revoke the access token in your NordVPN account now." 11 66
   else
-    whiptail --backtitle "$BACKTITLE" --title "NO KEY RECEIVED" --msgbox "\nNordVPN did not return a WireGuard key.\n\nCheck the token (it may be expired or revoked) and the network,\nthen try again." 12 68
+    reason="$(cat "$errfile")"
+    whiptail --backtitle "$BACKTITLE" --title "NO KEY RECEIVED" --msgbox "\nNordVPN did not return a WireGuard key:\n\n${reason:-unknown error}" 13 72
   fi
+  rm -f "$errfile"
 }
 
 edit_vpn_type() {

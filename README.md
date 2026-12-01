@@ -76,7 +76,7 @@ NordVPN doesn't show the key in its dashboard, you fetch it once with an access 
 2. Either run `config` (or `./config.sh`), select `WIREGUARD_PRIVATE_KEY` → *Get it from a NordVPN access token*, or fetch it yourself:
 
 ```bash
-curl -s -H "Authorization: token:YOUR_TOKEN" https://api.nordvpn.com/v1/users/services/credentials | grep -o '"nordlynx_private_key":"[^"]*"'
+curl -s -u "token:YOUR_TOKEN" https://api.nordvpn.com/v1/users/services/credentials | grep -o '"nordlynx_private_key":"[^"]*"'
 ```
 
 The key is 44 characters long and ends in `=`. Put it in `.env` as `WIREGUARD_PRIVATE_KEY` and set `VPN_TYPE=wireguard`. You can revoke the token afterwards, the key keeps working. Treat the key like a password: anyone who has it can use your NordVPN account.

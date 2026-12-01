@@ -74,7 +74,7 @@ setup_deb_based() {
           msg_ok "Got the WireGuard key from NordVPN (you can revoke the token now)"
         else
           wg_key=""
-          msg_error "NordVPN returned no WireGuard key for this token, try again"
+          msg_error "No WireGuard key received (reason above), try again"
         fi
       fi
     done
