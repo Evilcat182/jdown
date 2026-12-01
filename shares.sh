@@ -7,7 +7,8 @@
 #  Nothing is mounted on the Proxmox host.
 #
 #  .env:  DOWNLOADS_SHARE / MOVIES_SHARE / SERIES_SHARE = //server/share[/folder]
-#         (empty = local folder), SMB_USER, SMB_PASSWORD, SMB_DOMAIN
+#         (empty = local folder), SMB_USER, SMB_PASSWORD, SMB_DOMAIN,
+#         SMB_CACHE_MAX_SIZE (local cache limit per share, default 10G)
 #
 #  Usage (as root):
 #    shares.sh apply        mount/unmount everything according to .env
@@ -24,6 +25,8 @@ UNIT="jdown-share"
 RUN_DIR="/run/jdown"
 CACHE_DIR="/var/cache/jdown-rclone"
 STACK_UID=1000   # jdownloader, firefox and jbot run as uid/gid 1000
+DEFAULT_CACHE_MAX_SIZE="10G"
+SIZE_RE='^[0-9]+(\.[0-9]+)?[KMGT]?$'
 
 # name → "<path variable> <share variable>"
 declare -A TARGETS=(
@@ -94,14 +97,23 @@ cmd_run() {
   [[ "$share" =~ $SHARE_RE ]]
   remote_path="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
   remote_path="${remote_path%/}"
+  local max_size="${ENV[SMB_CACHE_MAX_SIZE]:-$DEFAULT_CACHE_MAX_SIZE}"
+  [[ "$max_size" =~ $SIZE_RE ]] || die "SMB_CACHE_MAX_SIZE '$max_size' is not a size like 10G or 500M"
   prepare_mountpoint "$path"
   mkdir -p "$CACHE_DIR"
-  # --vfs-cache-mode writes: JDownloader writes downloads in pieces, which SMB
-  # via FUSE can only do through a local cache that is uploaded afterwards.
+  # --vfs-cache-mode full: writes AND reads go through a local cache.
+  #   JDownloader writes downloads in pieces, which SMB via FUSE can only do
+  #   through the cache. Reads from the cache matter too: jbot organizes a
+  #   finished file right away, while rclone may still be uploading it, and
+  #   reading it from the share then fails with an I/O error.
+  # --vfs-cache-max-size: above this, the oldest files that are already
+  #   uploaded are removed early (open or not yet uploaded files never are).
+  # --vfs-cache-max-age: uploaded files untouched for this long are removed.
   exec rclone mount "$name:$remote_path" "$path" \
     --config "$conf" \
     --allow-other --uid "$STACK_UID" --gid "$STACK_UID" --umask 002 \
-    --vfs-cache-mode writes --cache-dir "$CACHE_DIR/$name" --vfs-cache-max-age 1h \
+    --vfs-cache-mode full --cache-dir "$CACHE_DIR/$name" \
+    --vfs-cache-max-size "$max_size" --vfs-cache-max-age 1h \
     --dir-cache-time 30s --poll-interval 0
 }
 

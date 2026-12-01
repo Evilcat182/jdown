@@ -40,6 +40,7 @@ declare -A DESC=(
   [SMB_USER]="Username for the SMB shares. Empty = guest."
   [SMB_PASSWORD]="Password for the SMB shares."
   [SMB_DOMAIN]="Windows domain / workgroup of the SMB user. Usually empty."
+  [SMB_CACHE_MAX_SIZE]="Local cache limit per SMB share, e.g. 10G or 500M (default 10G). Files are written and read through this cache in the container; above the limit the oldest already uploaded files are removed. Files still being written or uploaded always stay, so the disk needs room for the running downloads."
   [FF_OPEN_URL]="URL(s) Firefox opens on start, separated by |."
   [DEBUG]="Verbose debug logging of all containers."
 )
@@ -48,7 +49,7 @@ REQUIRED=" GLUETUN_API_KEY DOWNLOADS_PATH MOVIE_DESTINATION SERIES_DESTINATION "
 # Changes to these need the whole stack recreated (gluetun shares its network)
 STACK_KEYS=" VPN_TYPE WIREGUARD_PRIVATE_KEY OPENVPN_USER OPENVPN_PASSWORD GLUETUN_API_KEY "
 # Changes to these remount the shares (shares.sh), which needs the stack stopped
-SHARE_KEYS=" DOWNLOADS_PATH MOVIE_DESTINATION SERIES_DESTINATION DOWNLOADS_SHARE MOVIES_SHARE SERIES_SHARE SMB_USER SMB_PASSWORD SMB_DOMAIN "
+SHARE_KEYS=" DOWNLOADS_PATH MOVIE_DESTINATION SERIES_DESTINATION DOWNLOADS_SHARE MOVIES_SHARE SERIES_SHARE SMB_USER SMB_PASSWORD SMB_DOMAIN SMB_CACHE_MAX_SIZE "
 SHARE_RE='^//[^/[:space:]]+/[^/[:space:]]+(/.*)?$'
 WG_KEY_RE='^[A-Za-z0-9+/]{43}=$'
 NORDVPN_CREDENTIALS_URL="${NORDVPN_CREDENTIALS_URL:-https://api.nordvpn.com/v1/users/services/credentials}"
@@ -230,6 +231,8 @@ validate() {   # $1 key, $2 value → error text on stdout, empty if fine
       fi ;;
     VPN_TYPE)
       [[ "$v" == "wireguard" || "$v" == "openvpn" ]] || echo "Use wireguard or openvpn." ;;
+    SMB_CACHE_MAX_SIZE)
+      [[ -z "$v" || "$v" =~ ^[0-9]+(\.[0-9]+)?[KMGT]?$ ]] || echo "Use a size like 10G or 500M (K, M, G, T)." ;;
     DOWNLOADS_SHARE | MOVIES_SHARE | SERIES_SHARE)
       [[ -z "$v" || "$v" =~ $SHARE_RE ]] || echo "Use //server/share or //server/share/folder (forward slashes)." ;;
     DOWNLOADS_PATH | MOVIE_DESTINATION | SERIES_DESTINATION)
