@@ -68,6 +68,10 @@ _SCHEMA = {
     # ── VPN server selection (set via the VPN section, re-applied to gluetun) ─
     "vpn_country":              {"default": "", "env": None, "type": str, "ui": False},
     "vpn_city":                 {"default": "", "env": None, "type": str, "ui": False},
+    # "" = any server, "fastest" = the lowest-load servers (resolved on each apply), or a hostname
+    "vpn_server":               {"default": "", "env": None, "type": str, "ui": False},
+    # The hostnames last applied for vpn_server, to tell if gluetun still uses them
+    "vpn_hostnames":            {"default": [], "env": None, "type": list, "ui": False},
     # Downloads state to restore once the VPN is connected again (set when a switch failed)
     "vpn_resume_downloads":     {"default": "", "env": None, "type": str, "ui": False},
 

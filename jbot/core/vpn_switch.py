@@ -1,5 +1,6 @@
 import config
 from .gluetun import (
+    gluetun_get_settings, gluetun_get_hostnames,
     gluetun_set_server_selection, gluetun_wait_connected, gluetun_restart_vpn,
     CONNECT_TIMEOUT, CONNECT_ATTEMPTS,
 )
@@ -9,8 +10,28 @@ from .logger import log
 PREFIX = "[VPN]"
 
 
-def _label(country: str, city: str) -> str:
-    return f"{country}/{city}" if city else country
+def _label(country: str, city: str, hostnames: list[str] | None = None) -> str:
+    label = f"{country}/{city}" if city else country
+    if hostnames:
+        label += f" ({hostnames[0]})" if len(hostnames) == 1 else f" ({len(hostnames)} fastest servers)"
+    return label
+
+
+def resolve_server(country: str, city: str, server: str) -> list[str]:
+    """Hostnames for a server choice: "" = any (no filter), "fastest" = the
+    current lowest-load servers, else that one hostname."""
+    if not server:
+        return []
+    if server != "fastest":
+        return [server]
+    from .nordvpn import fastest_hostnames
+    settings = gluetun_get_settings() or {}
+    provider = (settings.get("provider") or {}).get("name") or "nordvpn"
+    vpn_type = settings.get("type") or ""
+    hostnames = fastest_hostnames(country, city, vpn_type, gluetun_get_hostnames(provider, vpn_type))
+    if not hostnames:
+        log("No fastest servers known right now, using any server", PREFIX, "warning")
+    return hostnames
 
 
 def wait_for_tunnel(target: str) -> dict | None:
@@ -32,22 +53,24 @@ def remember_downloads(state: str | None):
         log("Downloads stay stopped until the VPN is connected", PREFIX, "warning")
 
 
-def switch_server(country: str, city: str = "", fallback: tuple[str, str] | None = None,
-                  resume: str | None = None) -> dict:
+def switch_server(country: str, city: str = "", fallback: tuple[str, str, list] | None = None,
+                  resume: str | None = None, server: str = "") -> dict:
     """Switch gluetun to another server with downloads stopped in between,
     because running downloads lose their connections when the tunnel drops.
 
     resume:   downloads state to set once connected, default is the state
               found before the switch.
-    fallback: (country, city) to go back to if no server connects.
+    fallback: (country, city, hostnames) to go back to if no server connects.
+    server:   "" any server, "fastest" the lowest-load ones, or a hostname.
 
     Returns {"ok", "status", "message"/"error", "public_ip", "downloads"}.
     The caller must hold gluetun.switch_lock."""
-    target = _label(country, city)
+    hostnames = resolve_server(country, city, server)
+    target = _label(country, city, hostnames)
     before = jdown_downloads_suspend()
     downloads = resume or before
 
-    ok, message = gluetun_set_server_selection(country, city)
+    ok, message = gluetun_set_server_selection(country, city, hostnames)
     if not ok:
         jdown_downloads_resume(downloads)
         return {"ok": False, "status": 502, "error": message}
@@ -55,7 +78,8 @@ def switch_server(country: str, city: str = "", fallback: tuple[str, str] | None
     info = wait_for_tunnel(target)
     if info:
         # Persist only once it works, the VPN watcher re-applies it after restarts
-        config.patch_config({"vpn_country": country, "vpn_city": city})
+        config.patch_config({"vpn_country": country, "vpn_city": city,
+                             "vpn_server": server, "vpn_hostnames": hostnames})
         log(f"VPN server changed to '{target}' (IP {info.get('public_ip')})", PREFIX)
         jdown_downloads_resume(downloads)
         return {"ok": True, "status": 200, "message": message, "public_ip": info, "downloads": downloads}

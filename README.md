@@ -193,19 +193,27 @@ Scans the output folder for finished (or unlinked) media folders. Folders still 
 
 ### Settings / VPN
 
-Shows the VPN status and public IP, and lets you switch the VPN country (and optionally city) at runtime. Gluetun reconnects in place, so JDownloader and Firefox keep running; active downloads resume automatically.
+Shows the VPN status and public IP, and lets you switch the VPN country (and optionally city and server) at runtime. Gluetun reconnects in place, so JDownloader and Firefox keep running; active downloads resume automatically.
 
-The choice is saved in jbot's config and re-applied whenever gluetun runs with something else, e.g. after a container restart with the `SERVER_COUNTRIES` default from `docker-compose.yml`. The country/city list comes from gluetun's server list, which is refreshed every 24h (`UPDATER_PERIOD`) and kept in the `jdown_config_gluetun` volume.
+The choice is saved in jbot's config and re-applied whenever gluetun runs with something else, e.g. after a container restart with the `SERVER_COUNTRIES` default from `docker-compose.yml`. The country/city list comes from gluetun's server list, kept in the `jdown_config_gluetun` volume. jbot has gluetun refresh it once the VPN is connected after every start, and again whenever it is older than 12 hours (gluetun's own `UPDATER_PERIOD` timer restarts with the container, so on its own it may never run). An outdated list with servers that no longer exist is the most common reason a switch fails.
+
+**Server.** Below country and city you pick which server to use:
+
+- *Any server*: gluetun picks one at random in that country/city.
+- *⚡ Fastest*: gluetun picks from the 5 servers with the lowest load right now. They are looked up again every time the choice is applied (switch, gluetun restart), so they stay current.
+- A specific server. The list shows the servers NordVPN currently recommends there (nearby and not overloaded), with their load, lowest first. The 3 least loaded are marked ⚡.
+
+The loads come from NordVPN's public server API, which jbot asks directly (not through the VPN). Lower load means more free bandwidth, so it's the best indicator for speed that's available before connecting.
 
 Before switching, jbot stops running (or paused) downloads, because they would lose their connections when the tunnel drops. Once the new tunnel is up, jbot restores the previous state. If downloads were stopped, they stay stopped. If no tunnel comes up at all, the state is saved, and jbot restarts the downloads as soon as the VPN is connected again. A manual "Stop" in the web UI cancels that restart. Reconnects that jbot triggers itself (re-applying the saved server, a stuck tunnel) behave the same way.
 
 When jbot starts, it first stops the downloads, re-applies the saved server if needed, and then **always** starts the downloads once the VPN is connected. JDownloader's own autostart is therefore set to `NEVER` on startup, so it can't start downloads before the VPN is up.
 
-A switch only counts once the new tunnel is up. If a server doesn't connect within 20 s, jbot has gluetun try another server in that country. After 3 failed servers it switches back to the previous one and doesn't save the new choice. If the VPN drops at runtime and stays down for 2 minutes, jbot reconnects, and gluetun then picks a different server in the same country.
+A switch only counts once the new tunnel is up. If a server doesn't connect within 20 s, jbot has gluetun try another server in that country. After 3 failed servers it switches back to the previous one and doesn't save the new choice. With a specific server chosen there is nothing else to try, so pick *Fastest* if switches fail. If the VPN drops at runtime and stays down for 2 minutes, jbot reconnects, and gluetun then picks a different server in the same country.
 
 #### Switching often fails / `TLS key negotiation failed` / `ENETUNREACH`
 
-The server list built into the gluetun image can be years old, so many of its IPs no longer exist. On a fresh volume, or if switches keep failing, update the list manually. This runs outside the VPN, so it also works while the tunnel is down. Then restart the stack so gluetun loads the new list:
+The server list built into the gluetun image can be years old, so many of its IPs no longer exist. jbot refreshes it automatically once the VPN is up (see above), but that needs a working tunnel. If no server connects at all, update the list manually. This runs outside the VPN, so it also works while the tunnel is down. Then restart the stack so gluetun loads the new list:
 
 ```bash
 sudo podman run --rm --volumes-from gluetun qmcgaw/gluetun:v3.41.3 update -enduser -providers nordvpn

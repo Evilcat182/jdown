@@ -130,14 +130,24 @@
                 <label class="row-key" for="vpn-country">Country</label>
                 <div class="row-hint">Saved and applied again after restarts</div>
               </div>
-              <select class="input" id="vpn-country" onchange="fillVpnCities()" disabled></select>
+              <select class="input" id="vpn-country" onchange="fillVpnCities(); fillVpnServers()" disabled></select>
             </div>
             <div class="row">
               <div>
                 <label class="row-key" for="vpn-city">City</label>
                 <div class="row-hint">Optional, narrows the server choice</div>
               </div>
-              <select class="input" id="vpn-city" disabled></select>
+              <select class="input" id="vpn-city" onchange="fillVpnServers()" disabled></select>
+            </div>
+            <div class="row">
+              <div>
+                <label class="row-key" for="vpn-server">Server</label>
+                <div class="row-hint">⚡ = lowest load right now (NordVPN's recommendations). "Fastest" picks from the 5 least loaded and is refreshed whenever it is applied</div>
+              </div>
+              <div>
+                <select class="input" id="vpn-server" disabled></select>
+                <div class="input-hint" id="vpn-server-hint"></div>
+              </div>
             </div>
             <div class="vpn-foot">
               <div class="vpn-note" id="vpn-note"></div>
@@ -656,6 +666,45 @@
       sel.value = selectedCity;
     }
 
+    // ── Server list with load ─────────────────────────────────────────────────
+    let vpnSaved = { country: '', city: '', server: '' };
+    let vpnServersReq = 0;
+
+    function fillVpnServers() {
+      const country = document.getElementById('vpn-country').value;
+      const city    = document.getElementById('vpn-city').value;
+      const sel     = document.getElementById('vpn-server');
+      const hint    = document.getElementById('vpn-server-hint');
+      const sameLocation = country === vpnSaved.country && city === (vpnSaved.city || '');
+      const wanted  = sameLocation ? vpnSaved.server : '';
+      const base = ['<option value="">Any server</option>',
+                    '<option value="fastest">⚡ Fastest (from the 5 least loaded)</option>'];
+      sel.innerHTML = base.join('');
+      sel.value = wanted === 'fastest' ? 'fastest' : '';
+      if (!country) return;
+      hint.textContent = 'Loading server loads…';
+      const req = ++vpnServersReq;
+      fetch(`/api/vpn/servers?country=${encodeURIComponent(country)}&city=${encodeURIComponent(city)}`)
+        .then(r => r.json())
+        .then(data => {
+          if (req !== vpnServersReq) return;  // a newer selection is loading
+          const servers = data.servers || [];
+          const opts = servers.map(s => {
+            const name = s.hostname.replace(/\.nordvpn\.com$/, '');
+            const label = `${s.fastest ? '⚡ ' : ''}${name} · ${s.city} · ${s.load}% load`;
+            return `<option value="${escAttr(s.hostname)}">${escAttr(label)}</option>`;
+          });
+          if (wanted && wanted !== 'fastest' && !servers.some(s => s.hostname === wanted)) {
+            opts.push(`<option value="${escAttr(wanted)}">${escAttr(wanted.replace(/\.nordvpn\.com$/, ''))} (saved, not recommended right now)</option>`);
+          }
+          sel.innerHTML = base.concat(opts).join('');
+          sel.value = wanted || '';
+          hint.textContent = data.error ? data.error
+            : servers.length ? `${servers.length} recommended servers, lowest load first` : 'NordVPN recommends no servers here right now';
+        })
+        .catch(() => { if (req === vpnServersReq) hint.textContent = 'Could not load the server loads'; });
+    }
+
     function loadVpn(fillSelects = true) {
       return fetch('/api/vpn').then(r => r.json()).then(data => {
         const ok = renderVpnStatus(data);
@@ -663,8 +712,9 @@
 
         const countrySel = document.getElementById('vpn-country');
         const citySel    = document.getElementById('vpn-city');
+        const serverSel  = document.getElementById('vpn-server');
         const applyBtn   = document.getElementById('btn-vpn-apply');
-        [countrySel, citySel, applyBtn].forEach(el => el.disabled = !ok);
+        [countrySel, citySel, serverSel, applyBtn].forEach(el => el.disabled = !ok);
         if (!ok) return;
 
         // Show the saved choice, else what gluetun currently uses
@@ -678,6 +728,8 @@
         countrySel.innerHTML = countries.map(c => `<option value="${escAttr(c)}">${escAttr(c)}</option>`).join('');
         countrySel.value = country;
         fillVpnCities(city);
+        vpnSaved = { country: data.selected.country || '', city: data.selected.city || '', server: data.selected.server || '' };
+        fillVpnServers();
 
         if (!data.locations) {
           setVpnNote('Server list not available yet, gluetun writes it on startup');
@@ -704,7 +756,10 @@
       const btn = document.getElementById('btn-vpn-apply');
       const country = document.getElementById('vpn-country').value;
       const city    = document.getElementById('vpn-city').value;
-      const target  = city ? `${city}, ${country}` : country;
+      const server  = document.getElementById('vpn-server').value;
+      const where   = city ? `${city}, ${country}` : country;
+      const target  = server === 'fastest' ? `the fastest servers in ${where}`
+                    : server ? server.replace(/\.nordvpn\.com$/, '') : where;
       const started = Date.now();
       btn.disabled = true;
       vpnSwitching = true;
@@ -718,11 +773,12 @@
       fetch('/api/vpn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ country, city }),
+        body: JSON.stringify({ country, city, server }),
       })
         .then(r => r.json())
         .then(data => {
           if (!data.ok) throw new Error(data.error || 'Server not switched');
+          vpnSaved = { country, city, server };
           const resumed = data.downloads ? ', downloads resumed' : '';
           showToast(`Connected to ${target}, IP ${data.public_ip.public_ip}${resumed}`, 'ok');
         })

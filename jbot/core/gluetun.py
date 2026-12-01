@@ -67,7 +67,7 @@ def gluetun_get_public_ip() -> dict | None:
 
 
 def gluetun_get_server_selection() -> dict | None:
-    """Return {"countries": [...], "cities": [...]} of the active server filter."""
+    """Return {"countries", "cities", "hostnames"} lists of the active server filter."""
     settings = gluetun_get_settings()
     if not settings:
         return None
@@ -75,16 +75,19 @@ def gluetun_get_server_selection() -> dict | None:
     return {
         "countries": selection.get("countries") or [],
         "cities":    selection.get("cities") or [],
+        "hostnames": selection.get("hostnames") or [],
     }
 
 
-def gluetun_set_server_selection(country: str, city: str = "") -> tuple[bool, str]:
-    """Switch the VPN to another country/city. Gluetun reconnects in place,
-    so containers sharing its network keep running. Returns (ok, message)."""
+def gluetun_set_server_selection(country: str, city: str = "", hostnames: list[str] | None = None) -> tuple[bool, str]:
+    """Switch the VPN to another country/city, optionally limited to some
+    servers. Gluetun reconnects in place, so containers sharing its network
+    keep running. Returns (ok, message)."""
     body = {"provider": {"server_selection": {
         "countries": [country],
-        # An empty list clears a previously set city filter
+        # Empty lists clear a previously set city / server filter
         "cities":    [city] if city else [],
+        "hostnames": list(hostnames or []),
     }}}
     res = _request("PUT", "/v1/vpn/settings", body)
     if res is None:
@@ -146,6 +149,53 @@ def gluetun_restart_vpn() -> bool:
     return True
 
 
+def gluetun_start_server_list_update() -> bool:
+    """Have gluetun refresh its server list (servers.json) now. It downloads
+    through the tunnel, so call it while the VPN is connected."""
+    res = _request("PUT", "/v1/updater/status", {"status": "running"})
+    if res is None or res.status_code != 200:
+        log(f"Starting the server list update failed: {res.text.strip() if res is not None else 'not reachable'}",
+            PREFIX, "warning")
+        return False
+    return True
+
+
+def gluetun_server_list_age() -> float | None:
+    """Seconds since servers.json was last written, None if it doesn't exist."""
+    try:
+        return time.time() - Path(config.get_config("gluetun_servers_file")).stat().st_mtime
+    except OSError:
+        return None
+
+
+def gluetun_get_hostnames(provider: str, vpn_type: str) -> set[str] | None:
+    """Hostnames gluetun knows for a provider/VPN type, None without servers.json."""
+    servers = _read_servers(provider)
+    if servers is None:
+        return None
+    return {s["hostname"] for s in servers if s.get("hostname") and (not vpn_type or s.get("vpn") == vpn_type)}
+
+
+_servers_cache: dict = {"key": None, "data": None}
+
+
+def _read_servers(provider: str) -> list[dict] | None:
+    path = Path(config.get_config("gluetun_servers_file"))
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return None
+    key = (str(path), mtime, provider)
+    if _servers_cache["key"] != key:
+        try:
+            servers = json.loads(path.read_text()).get(provider, {}).get("servers", [])
+        except (OSError, ValueError) as exc:
+            log(f"Could not read '{path}': {exc}", PREFIX, "error")
+            return None
+        _servers_cache.update(key=key, data=servers)
+    return _servers_cache["data"]
+
+
 def gluetun_get_locations(provider: str, vpn_type: str) -> dict[str, list[str]] | None:
     """Return {country: [cities]} for a provider from gluetun's servers.json,
     or None if the file is not available."""
@@ -159,10 +209,8 @@ def gluetun_get_locations(provider: str, vpn_type: str) -> dict[str, list[str]] 
     if _locations_cache["key"] == cache_key:
         return _locations_cache["data"]
 
-    try:
-        servers = json.loads(path.read_text()).get(provider, {}).get("servers", [])
-    except (OSError, ValueError) as exc:
-        log(f"Could not read '{path}': {exc}", PREFIX, "error")
+    servers = _read_servers(provider)
+    if servers is None:
         return None
 
     locations: dict[str, set[str]] = {}

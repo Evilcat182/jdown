@@ -287,7 +287,9 @@ def api_vpn():
         gluetun_is_configured, gluetun_get_settings, gluetun_get_status,
         gluetun_get_connection, gluetun_get_locations,
     )
-    selected = {"country": config.get_config("vpn_country"), "city": config.get_config("vpn_city")}
+    selected = {"country": config.get_config("vpn_country"), "city": config.get_config("vpn_city"),
+                "server": config.get_config("vpn_server") or "",
+                "hostnames": config.get_config("vpn_hostnames") or []}
     if not gluetun_is_configured():
         return jsonify({"configured": False, "selected": selected})
 
@@ -303,10 +305,33 @@ def api_vpn():
         "status":     gluetun_get_status(),
         "public_ip":  gluetun_get_connection() or {"public_ip": ""},
         "provider":   provider,
-        "current":    {"countries": selection.get("countries") or [], "cities": selection.get("cities") or []},
+        "current":    {"countries": selection.get("countries") or [], "cities": selection.get("cities") or [],
+                       "hostnames": selection.get("hostnames") or []},
+        "vpn_type":   settings.get("type") or "",
         "selected":   selected,
         "locations":  gluetun_get_locations(provider, settings.get("type") or ""),
     })
+
+
+@app.route("/api/vpn/servers")
+def api_vpn_servers():
+    """NordVPN's recommended servers for a country/city with their load,
+    lowest first, the fastest ones marked."""
+    import requests as _requests
+    from core.gluetun import gluetun_get_settings, gluetun_get_hostnames
+    from core.nordvpn import recommended_servers, FASTEST_POOL
+    country = request.args.get("country", "").strip()
+    city = request.args.get("city", "").strip()
+    if not country:
+        return jsonify({"error": "country is required"}), 400
+    settings = gluetun_get_settings() or {}
+    provider = (settings.get("provider") or {}).get("name") or "nordvpn"
+    vpn_type = settings.get("type") or ""
+    try:
+        servers = recommended_servers(country, city, vpn_type, gluetun_get_hostnames(provider, vpn_type))
+    except (_requests.RequestException, ValueError) as exc:
+        return jsonify({"servers": [], "error": f"Could not get the server loads from NordVPN: {exc}"})
+    return jsonify({"servers": servers, "fastest_pool": FASTEST_POOL})
 
 
 @app.route("/api/vpn", methods=["POST"])
@@ -319,6 +344,7 @@ def api_vpn_set():
     data = request.get_json(silent=True) or {}
     country = (data.get("country") or "").strip()
     city = (data.get("city") or "").strip()
+    server = (data.get("server") or "").strip()  # "", "fastest" or a hostname
     if not country:
         return jsonify({"ok": False, "error": "country is required"}), 400
 
@@ -331,19 +357,25 @@ def api_vpn_set():
             return jsonify({"ok": False, "error": f"Unknown country '{country}'"}), 400
         if city and city not in locations[country]:
             return jsonify({"ok": False, "error": f"Unknown city '{city}' in {country}"}), 400
+    if server and server != "fastest":
+        from core.gluetun import gluetun_get_hostnames
+        known = gluetun_get_hostnames(provider, settings.get("type") or "") if provider else None
+        if known is not None and server not in known:
+            return jsonify({"ok": False, "error": f"Unknown server '{server}'"}), 400
 
     if not gluetun_switch_lock.acquire(blocking=False):
         return jsonify({"ok": False, "error": "Another server switch is in progress"}), 409
     try:
-        return _switch_vpn(country, city, settings)
+        return _switch_vpn(country, city, server, settings)
     finally:
         gluetun_switch_lock.release()
 
 
-def _switch_vpn(country: str, city: str, settings: dict):
+def _switch_vpn(country: str, city: str, server: str, settings: dict):
     from core.vpn_switch import switch_server
     selection = (settings.get("provider") or {}).get("server_selection") or {}
-    previous = ((selection.get("countries") or [""])[0], (selection.get("cities") or [""])[0])
-    result = switch_server(country, city, fallback=previous)
+    previous = ((selection.get("countries") or [""])[0], (selection.get("cities") or [""])[0],
+                selection.get("hostnames") or [])
+    result = switch_server(country, city, fallback=previous, server=server)
     status = result.pop("status")
     return jsonify(result), status
