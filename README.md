@@ -21,7 +21,8 @@ The scripts live in [`proxmox/ct/jdown.sh`](proxmox/ct/jdown.sh) (runs on the ho
 
 **After the install**
 
-- Settings (VPN login, Plex, premium account, extraction passwords, ...): run `config` in the container. It lists every `.env` variable, lets you edit them, saves `.env` (with a `.env.bak` backup) and recreates the containers so the changes apply. Outside the LXC the same tool is `./config.sh`.
+- Settings (VPN, paths, API key, Firefox start URL, debug): run `config` in the container. It lists the `.env` variables, lets you edit them, saves `.env` (with a `.env.bak` backup) and recreates the containers so the changes apply. Outside the LXC the same tool is `./config.sh`. Plex is not listed there, set the `PLEX_*` variables in `.env` by hand.
+- Premium account and archive passwords: jbot's web UI → *Settings* → *JDownloader*.
 - Update: run `update` in the container (OS packages, git pull, pull images, rebuild jbot, recreate the stack).
 
 **Host directories (bind mounts).** Downloads and organized media go to `/data/downloads`, `/data/movies` and `/data/series` in the container. To keep them on host storage (e.g. for Plex), add bind mounts on the host and restart the container:
@@ -108,10 +109,6 @@ docker compose down && docker compose up -d
 |---|---|
 | `WEB_AUTHENTICATION_USERNAME` | JDownloader web UI username (default: `admin`) |
 | `WEB_AUTHENTICATION_PASSWORD` | JDownloader web UI password |
-| `PREMIUM_ACCOUNT_HOSTER` | Hoster domain, e.g. `rapidgator.net` |
-| `PREMIUM_ACCOUNT_USERNAME` | Premium account username |
-| `PREMIUM_ACCOUNT_PASSWORD` | Premium account password |
-| `EXTRACTION_PASSWORDS` | Comma-separated list of archive passwords |
 | `PLEX_API_ROOT` | Plex server URL, e.g. `http://plex:32400` |
 | `PLEX_TOKEN` | Plex authentication token |
 | `PLEX_MOVIE_LIB_NAME` | Plex movie library name to scan |
@@ -212,6 +209,12 @@ sudo podman restart gluetun && sudo podman restart jdownloader firefox jbot
 ```
 
 `AUTH_FAILED` in the gluetun log (OpenVPN only) right after many switches or restarts in a row means NordVPN is temporarily throttling logins for your account. Wait about 15 minutes without switching, and it works again. To avoid it for good, switch to WireGuard, which has no login: see [The WireGuard private key](#the-wireguard-private-key).
+
+### Settings / JDownloader
+
+Archive passwords (comma-separated) and a premium account (hoster domain, username, password). They are handed to JDownloader when you save and again on every jbot start. A premium account is only added if JDownloader has no account for that user yet, and removing an archive password here does not remove it from JDownloader.
+
+These used to be `.env` variables (`EXTRACTION_PASSWORDS`, `PREMIUM_ACCOUNT_*`). Values jbot already had are kept and shown here, after that the web UI is the only place to change them.
 
 ## 6. Browsing through VPN
 

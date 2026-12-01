@@ -77,10 +77,12 @@ _SCHEMA = {
     "gluetun_servers_file":     {"default": "/gluetun/servers.json",  "env": "GLUETUN_SERVERS_FILE",     "type": str,  "ui": False},
     "api_base_url":             {"default": "http://gluetun:3128", "env": "API_BASE_URL",             "type": str,  "ui": False},
     "debug":                    {"default": False,                 "env": "DEBUG",                    "type": bool, "ui": False},
-    "extraction_passwords":     {"default": "",                    "env": "EXTRACTION_PASSWORDS",     "type": str,  "ui": False},
-    "premium_account_hoster":   {"default": "",                    "env": "PREMIUM_ACCOUNT_HOSTER",   "type": str,  "ui": False},
-    "premium_account_username": {"default": "",                    "env": "PREMIUM_ACCOUNT_USERNAME", "type": str,  "ui": False},
-    "premium_account_password": {"default": "",                    "env": "PREMIUM_ACCOUNT_PASSWORD", "type": str,  "ui": False},
+    # Set in the web UI. "seed": the env var only fills the value when jbot.json
+    # doesn't have it yet (migration from .env), the saved value wins after that.
+    "extraction_passwords":     {"default": "",                    "env": "EXTRACTION_PASSWORDS",     "type": str,  "ui": True, "seed": True},
+    "premium_account_hoster":   {"default": "",                    "env": "PREMIUM_ACCOUNT_HOSTER",   "type": str,  "ui": True, "seed": True},
+    "premium_account_username": {"default": "",                    "env": "PREMIUM_ACCOUNT_USERNAME", "type": str,  "ui": True, "seed": True},
+    "premium_account_password": {"default": "",                    "env": "PREMIUM_ACCOUNT_PASSWORD", "type": str,  "ui": True, "seed": True},
     "request_timeout_seconds":  {"default": 10,                    "env": "REQUEST_TIMEOUT_SECONDS",  "type": int,  "ui": False},
     "wait_timeout_seconds":     {"default": 120,                   "env": "WAIT_TIMEOUT_SECONDS",     "type": int, "ui": False},
 }
@@ -161,6 +163,8 @@ for key in _SCHEMA.keys():
 for key, val in _SCHEMA.items():
     if val.get("env") is not None:
         env = os.getenv(val.get("env"))
+        if val.get("seed") and (key in file_data or not env):
+            continue  # web UI setting: env only seeds a value jbot.json doesn't have
         if env is not None:
             try:
                 newval = _convert_type(key,env)

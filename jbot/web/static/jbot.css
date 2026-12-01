@@ -705,3 +705,7 @@ body.modal-open { overflow: hidden; }
   *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; }
   .spinner { animation: spin 2.4s linear infinite !important; }
 }
+
+/* Password field with a Show/Hide button */
+.secret-field { display: flex; gap: 8px; align-items: center; }
+.secret-field .input { flex: 1; min-width: 0; }

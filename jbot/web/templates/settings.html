@@ -30,6 +30,7 @@
         <a href="#automation">Automation</a>
         <a href="#vpn">VPN</a>
         <a href="#plex">Plex</a>
+        <a href="#jdownloader">JDownloader</a>
         <a href="#movies">Movie naming</a>
         <a href="#series">Series naming</a>
         <a href="#exclusions">Skipped files</a>
@@ -169,6 +170,51 @@
                 <div class="row-hint">Name exactly as shown in Plex</div>
               </div>
               <input class="input" id="s-plex_show_lib_name" placeholder="TV Shows" autocomplete="off">
+            </div>
+          </div>
+        </section>
+
+        <!-- JDownloader -->
+        <section id="jdownloader">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">JDownloader</h2>
+              <p class="section-sub">Passed on to JDownloader when you save, and again on every start.</p>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="row">
+              <div>
+                <label class="row-key" for="s-extraction_passwords">Archive passwords</label>
+                <div class="row-hint">Tried when extracting archives. Removing one here does not remove it from JDownloader</div>
+              </div>
+              <div>
+                <input class="input mono" id="s-extraction_passwords" autocomplete="off" spellcheck="false">
+                <div class="input-hint">Separated by commas</div>
+              </div>
+            </div>
+            <div class="row">
+              <div>
+                <label class="row-key" for="s-premium_account_hoster">Premium hoster</label>
+                <div class="row-hint">Domain of the hoster</div>
+              </div>
+              <input class="input mono" id="s-premium_account_hoster" placeholder="rapidgator.net" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="row">
+              <div>
+                <label class="row-key" for="s-premium_account_username">Premium username</label>
+              </div>
+              <input class="input" id="s-premium_account_username" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="row">
+              <div>
+                <label class="row-key" for="s-premium_account_password">Premium password</label>
+                <div class="row-hint">Added to JDownloader if it has no account for this user yet</div>
+              </div>
+              <div class="secret-field">
+                <input class="input mono" id="s-premium_account_password" type="password" autocomplete="new-password">
+                <button class="btn btn-quiet btn-sm" type="button" onclick="toggleSecret('s-premium_account_password', this)">Show</button>
+              </div>
             </div>
           </div>
         </section>
@@ -450,6 +496,12 @@
       ]).then(([status, cfg]) => {
         applyStatus(status);
 
+        // JDownloader
+        document.getElementById('s-extraction_passwords').value     = cfg.extraction_passwords     ?? '';
+        document.getElementById('s-premium_account_hoster').value   = cfg.premium_account_hoster   ?? '';
+        document.getElementById('s-premium_account_username').value = cfg.premium_account_username ?? '';
+        document.getElementById('s-premium_account_password').value = cfg.premium_account_password ?? '';
+
         // Plex
         document.getElementById('s-plex_api_root').value       = cfg.plex_api_root       ?? '';
         document.getElementById('s-plex_movie_lib_name').value = cfg.plex_movie_lib_name ?? '';
@@ -486,6 +538,11 @@
       const gv = id => document.getElementById(id)?.value ?? '';
 
       const payload = {
+        extraction_passwords:     gv('s-extraction_passwords'),
+        premium_account_hoster:   gv('s-premium_account_hoster').trim(),
+        premium_account_username: gv('s-premium_account_username').trim(),
+        premium_account_password: gv('s-premium_account_password'),
+
         plex_api_root:       gv('s-plex_api_root'),
         plex_movie_lib_name: gv('s-plex_movie_lib_name'),
         plex_show_lib_name:  gv('s-plex_show_lib_name'),
@@ -527,6 +584,13 @@
         })
         .catch(() => showToast('Not saved: jbot did not respond', 'err'))
         .finally(() => { btn.disabled = false; btn.textContent = 'Save settings'; });
+    }
+
+    function toggleSecret(id, btn) {
+      const input = document.getElementById(id);
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Hide' : 'Show';
     }
 
     function escAttr(s) {

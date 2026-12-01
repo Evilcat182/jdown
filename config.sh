@@ -34,24 +34,21 @@ declare -A DESC=(
   [DOWNLOADS_PATH]="Folder where JDownloader saves downloads. In the LXC: /data/downloads (bind-mount a host folder there with pct set -mpX)."
   [MOVIE_DESTINATION]="Folder where organized movies are placed. In the LXC: /data/movies."
   [SERIES_DESTINATION]="Folder where organized series are placed. In the LXC: /data/series."
-  [PREMIUM_ACCOUNT_HOSTER]="Hoster domain of your premium account, e.g. rapidgator.net."
-  [PREMIUM_ACCOUNT_USERNAME]="Premium account username."
-  [PREMIUM_ACCOUNT_PASSWORD]="Premium account password."
-  [EXTRACTION_PASSWORDS]="Archive passwords JDownloader tries when extracting, separated by commas."
-  [PLEX_API_ROOT]="Plex server address including the port, e.g. http://192.168.1.10:32400."
-  [PLEX_TOKEN]="Your X-Plex-Token."
-  [PLEX_MOVIE_LIB_NAME]="Plex movie library name, exactly as shown in Plex."
-  [PLEX_SHOW_LIB_NAME]="Plex TV show library name, exactly as shown in Plex."
   [FF_OPEN_URL]="URL(s) Firefox opens on start, separated by |."
   [DEBUG]="Verbose debug logging of all containers."
 )
-SECRETS=" WIREGUARD_PRIVATE_KEY OPENVPN_PASSWORD GLUETUN_API_KEY PREMIUM_ACCOUNT_PASSWORD PLEX_TOKEN "
+SECRETS=" WIREGUARD_PRIVATE_KEY OPENVPN_PASSWORD GLUETUN_API_KEY "
 REQUIRED=" GLUETUN_API_KEY DOWNLOADS_PATH MOVIE_DESTINATION SERIES_DESTINATION "
 # Changes to these need the whole stack recreated (gluetun shares its network)
 STACK_KEYS=" VPN_TYPE WIREGUARD_PRIVATE_KEY OPENVPN_USER OPENVPN_PASSWORD GLUETUN_API_KEY "
 WG_KEY_RE='^[A-Za-z0-9+/]{43}=$'
 NORDVPN_CREDENTIALS_URL="${NORDVPN_CREDENTIALS_URL:-https://api.nordvpn.com/v1/users/services/credentials}"
 
+# Not listed in the menu (still kept in .env when saving):
+#   Plex: edit .env by hand. Premium account and archive passwords: jbot's web UI.
+HIDDEN=" PLEX_API_ROOT PLEX_TOKEN PLEX_MOVIE_LIB_NAME PLEX_SHOW_LIB_NAME PREMIUM_ACCOUNT_HOSTER PREMIUM_ACCOUNT_USERNAME PREMIUM_ACCOUNT_PASSWORD EXTRACTION_PASSWORDS "
+
+is_hidden()   { [[ "$HIDDEN" == *" $1 "* ]]; }
 is_secret()   { [[ "$SECRETS" == *" $1 "* ]]; }
 vpn_type()    { local t="${VALUE[VPN_TYPE]:-openvpn}"; echo "${t,,}"; }  # compose default: openvpn
 is_required() {
@@ -332,18 +329,15 @@ edit_key() {
 
 # ── Main menu ───────────────────────────────────────────────────────────────
 main_menu() {
-  local items=() key section="" n_changed choice
+  local items=() key n_changed choice
   for key in "${KEYS[@]}"; do
-    if [[ "${SECTION_OF[$key]}" != "$section" ]]; then
-      section="${SECTION_OF[$key]}"
-      items+=("── ${section}" "")
-    fi
+    is_hidden "$key" && continue
     local mark=" "
     [[ "${VALUE[$key]}" != "${ORIGINAL[$key]}" ]] && mark="*"
     items+=("$key" "$mark $(preview "$key")")
   done
   n_changed="$(changed_keys | wc -l)"
-  items+=("──" "" "SAVE" "Save and apply ($n_changed changed)" "EXIT" "Exit")
+  items+=("SAVE" "Save and apply ($n_changed changed)" "EXIT" "Exit")
   local default=()
   [[ -n "${LAST_ITEM:-}" ]] && default=(--default-item "$LAST_ITEM")
   whiptail --backtitle "$BACKTITLE" --title "JDOWN SETTINGS" \
@@ -432,7 +426,7 @@ main() {
       confirm_exit && break || continue
     fi
     case "$choice" in
-      "──"* | "") ;;
+      "") ;;
       EXIT) confirm_exit && break ;;
       SAVE)
         if [[ -z "$(changed_keys)" ]]; then

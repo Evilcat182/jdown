@@ -201,13 +201,33 @@ def api_settings_get():
     return jsonify(config.get_ui_values())
 
 
+PREMIUM_KEYS = {"premium_account_hoster", "premium_account_username", "premium_account_password"}
+
+
+def _apply_jdownloader_settings(changed: set):
+    """Hand changed premium account / archive passwords to JDownloader."""
+    from core.jdownloader import jdown_archivepassword_add, jdown_ensure_premium_account
+    if "extraction_passwords" in changed:
+        for pwd in config.get_config("extraction_passwords").split(","):
+            pwd = pwd.strip()
+            if pwd and not jdown_archivepassword_add(pwd):
+                log(f"Failed to add an archive password ({len(pwd)} characters)", PREFIX, "error")
+        log("Archive passwords passed on to JDownloader", PREFIX)
+    if changed & PREMIUM_KEYS and not jdown_ensure_premium_account():
+        log("Premium account setup failed", PREFIX, "error")
+
+
 @app.route("/api/settings", methods=["POST"])
 def api_settings_post():
     data = request.get_json(silent=True) or {}
     errors = {}
+    changed = set()
     for key, value in data.items():
         try:
+            before = config.get_config(key)
             config.set_config(key, value)
+            if config.get_config(key) != before:
+                changed.add(key)
         except KeyError:
             errors[key] = "unknown key"
         except Exception as exc:
@@ -215,6 +235,8 @@ def api_settings_post():
     if errors:
         return jsonify({"ok": False, "errors": errors}), 400
     log("Settings updated via WebUI", PREFIX)
+    if changed & (PREMIUM_KEYS | {"extraction_passwords"}):
+        threading.Thread(target=_apply_jdownloader_settings, args=(changed,), daemon=True).start()
     return jsonify({"ok": True})
 
 

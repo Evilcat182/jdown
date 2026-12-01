@@ -253,7 +253,7 @@ def jdown_premium_account_set(hoster: str, username: str, password: str) -> bool
 def jdown_ensure_premium_account() -> bool:
     log("Ensuring premium account is configured", PREFIX, "debug")
     if not config.get_config("premium_account_hoster") or not config.get_config("premium_account_username") or not config.get_config("premium_account_password"):
-        log("PREMIUM_ACCOUNT env vars not set, skipping", PREFIX, "debug")
+        log("No premium account set, skipping", PREFIX, "debug")
         return True
 
     if jdown_premium_account_is_set(config.get_config("premium_account_hoster"), config.get_config("premium_account_username")):
