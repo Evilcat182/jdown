@@ -8,7 +8,7 @@
 #
 #  .env:  DOWNLOADS_SHARE / MOVIES_SHARE / SERIES_SHARE = //server/share[/folder]
 #         (empty = local folder), SMB_USER, SMB_PASSWORD, SMB_DOMAIN,
-#         SMB_CACHE_MAX_SIZE (local cache limit per share, default 10G)
+#         SMB_CACHE_MAX_SIZE (local cache limit of the downloads share, default 10G)
 #
 #  Usage (as root):
 #    shares.sh apply        mount/unmount everything according to .env
@@ -101,19 +101,27 @@ cmd_run() {
   [[ "$max_size" =~ $SIZE_RE ]] || die "SMB_CACHE_MAX_SIZE '$max_size' is not a size like 10G or 500M"
   prepare_mountpoint "$path"
   mkdir -p "$CACHE_DIR"
-  # --vfs-cache-mode full: writes AND reads go through a local cache.
-  #   JDownloader writes downloads in pieces, which SMB via FUSE can only do
-  #   through the cache. Reads from the cache matter too: jbot organizes a
-  #   finished file right away, while rclone may still be uploading it, and
-  #   reading it from the share then fails with an I/O error.
-  # --vfs-cache-max-size: above this, the oldest files that are already
-  #   uploaded are removed early (open or not yet uploaded files never are).
-  # --vfs-cache-max-age: uploaded files untouched for this long are removed.
+  local cache_args
+  if [[ "$name" == "downloads" ]]; then
+    # full: writes AND reads go through a local cache. JDownloader writes
+    #   downloads in pieces, which SMB via FUSE can only do through the cache,
+    #   and jbot reads a finished file while rclone may still be uploading it
+    #   (from the share that fails with an I/O error).
+    # max-size: above it, the oldest already uploaded files are removed early
+    #   (open or not yet uploaded files never are); max-age: uploaded files
+    #   untouched for this long are removed.
+    cache_args=(--vfs-cache-mode full --vfs-cache-max-size "$max_size" --vfs-cache-max-age 1h)
+  else
+    # minimal: jbot copies into movies/series front to back, which rclone
+    #   streams straight to the NAS (closing the file waits for the upload).
+    #   So jbot's copy progress is the real upload progress, and nothing is
+    #   stored locally. Only files opened for read+write would be cached.
+    cache_args=(--vfs-cache-mode minimal --vfs-cache-max-age 1h)
+  fi
   exec rclone mount "$name:$remote_path" "$path" \
     --config "$conf" \
     --allow-other --uid "$STACK_UID" --gid "$STACK_UID" --umask 002 \
-    --vfs-cache-mode full --cache-dir "$CACHE_DIR/$name" \
-    --vfs-cache-max-size "$max_size" --vfs-cache-max-age 1h \
+    --cache-dir "$CACHE_DIR/$name" "${cache_args[@]}" \
     --dir-cache-time 30s --poll-interval 0
 }
 

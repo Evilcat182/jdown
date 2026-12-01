@@ -40,7 +40,7 @@ declare -A DESC=(
   [SMB_USER]="Username for the SMB shares. Empty = guest."
   [SMB_PASSWORD]="Password for the SMB shares."
   [SMB_DOMAIN]="Windows domain / workgroup of the SMB user. Usually empty."
-  [SMB_CACHE_MAX_SIZE]="Local cache limit per SMB share, e.g. 10G or 500M (default 10G). Files are written and read through this cache in the container; above the limit the oldest already uploaded files are removed. Files still being written or uploaded always stay, so the disk needs room for the running downloads."
+  [SMB_CACHE_MAX_SIZE]="Local cache limit of the downloads share (DOWNLOADS_SHARE), e.g. 10G or 500M (default 10G). Downloads are written and read through this cache in the container; above the limit the oldest already uploaded files are removed. Files still being written or uploaded always stay, so the disk needs room for the running downloads. Movies/series shares have no cache, copies go straight to the NAS."
   [FF_OPEN_URL]="URL(s) Firefox opens on start, separated by |."
   [DEBUG]="Verbose debug logging of all containers."
 )
